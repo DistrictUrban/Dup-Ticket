@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ticket - District Urban Parking</title>
+  <title>District Urban Parking</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -334,7 +334,7 @@
           <div class="subtitulo"><strong>${esc(data.sede.sede)}</strong></div>
           <div class="subtitulo">${esc(data.sede.dir)}</div>
           ${data.sede.tel ? `<div class="subtitulo">Tel: ${esc(data.sede.tel)}</div>` : ""}
-          <div class="badge">${esRecibo ? "RECIBO DE PAGO" : "TICKET DE INGRESO"}</div>
+          <div class="badge">${esRecibo ? "RECIBO DE PAGO" : "TIQUETE DE INGRESO"}</div>
           <div class="placa">${esc(data.placa)}</div>
         </div>
         ${fila("Ref:", "#" + data.id)}
@@ -427,7 +427,7 @@
       if (data.sede.tel) lnClean("Tel: " + data.sede.tel);
       ln(sep);
       push(0x1B, 0x45, 0x01);
-      ln(esRecibo ? "RECIBO DE PAGO" : "TICKET DE INGRESO");
+      ln(esRecibo ? "RECIBO DE PAGO" : "TIQUETE DE INGRESO");
       ln(sep);
       push(0x1D, 0x21, 0x11);       // Doble ancho y alto
       lnClean(data.placa);
