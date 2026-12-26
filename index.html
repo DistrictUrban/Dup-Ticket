@@ -17,7 +17,7 @@
     }
     .barra {
       width: 100%;
-      max-width: 340px;
+      max-width: 360px;
       background: #111827;
       color: #fff;
       padding: 10px;
@@ -40,10 +40,11 @@
     }
     .btn-print { background: #10b981; color: #fff; }
     .btn-bt { background: #2563eb; color: #fff; }
-    .btn-auto { background: #374151; color: #d1d5db; font-size: 12px; padding: 7px; }
+    .btn-auto { background: #374151; color: #d1d5db; font-size: 12px; padding: 8px; }
     .btn-auto.activo { background: #059669; color: #fff; }
+    .info-so { font-size: 11px; color: #9ca3af; text-align: center; }
 
-    /* Formato POS Térmico 80 mm (área útil real ~72 mm) */
+    /* Formato POS Térmico 80 mm (área imprimible real ~72 mm) */
     .ticket {
       width: 80mm;
       background: #fff;
@@ -58,8 +59,8 @@
     .badge {
       margin: 6px 0;
       padding: 4px 0;
-      border-top: 1px dashed #000;
-      border-bottom: 1px dashed #000;
+      border-top: 1.5px dashed #000;
+      border-bottom: 1.5px dashed #000;
       font-size: 13.5px;
       font-weight: 900;
       text-transform: uppercase;
@@ -109,8 +110,9 @@
       <button class="btn btn-bt" id="btnRawBT" onclick="imprimirRawBT()">BT Directo (Android)</button>
     </div>
     <div class="barra-fila">
-      <button class="btn btn-auto" id="btnAuto" onclick="toggleAuto()">Auto-impresión: ON</button>
+      <button class="btn btn-auto" id="btnAuto" onclick="ciclarAuto()">Auto: Web (80 mm)</button>
     </div>
+    <div class="info-so" id="infoSO"></div>
   </div>
 
   <div class="ticket" id="ticket"></div>
@@ -157,12 +159,16 @@
     // ======= UTILIDADES =======
     const q = new URLSearchParams(window.location.search);
     const get = (k, def = "") => (q.get(k) || def).trim();
-    const esc = (s) => s.replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+    const esc = (s) => String(s || "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
     const num = (v) => {
       const n = parseInt(String(v || "0").replace(/[^\d-]/g, ""), 10);
       return isNaN(n) ? 0 : n;
     };
-    const cop = (n) => "$" + Number(n || 0).toLocaleString("es-CO");
+    const cop = (n) => {
+      const val = Math.round(Number(n || 0));
+      const abs = Math.abs(val).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+      return (val < 0 ? "-$" : "$") + abs;
+    };
     const ascii = (s) => String(s || "")
       .replace(/[–—]/g, "-")
       .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -326,20 +332,6 @@
       document.getElementById("ticket").innerHTML = html;
     }
 
-    // ======= PREFERENCIA DE AUTO-IMPRESIÓN =======
-    function actualizarBtnAuto() {
-      const on = localStorage.getItem("dup_auto") !== "off";
-      const btn = document.getElementById("btnAuto");
-      btn.textContent = on ? "Auto-impresión: ON" : "Auto-impresión: OFF";
-      btn.classList.toggle("activo", on);
-    }
-
-    function toggleAuto() {
-      const on = localStorage.getItem("dup_auto") !== "off";
-      localStorage.setItem("dup_auto", on ? "off" : "on");
-      actualizarBtnAuto();
-    }
-
     function imprimirNativo() { window.print(); }
 
     // ======= IMPRESIÓN DIRECTA BLUETOOTH ESC/POS 80 mm EN ANDROID (RawBT) =======
@@ -414,13 +406,13 @@
       if (data.op) { txt(sep); row("Atendio:", data.op); }
       if (data.obs) txt(wrap("Obs: " + data.obs, cols));
 
-      // Código de barras nativo Code 128B solo en ticket de ingreso
+      // Código de barras nativo Code 128B solo en ticket de ingreso (módulo 2 = seguro hasta 21 chars)
       if (!esRecibo) {
         const code = ascii(data.placa).toUpperCase().trim();
         if (code) {
           push(0x1B, 0x61, 0x01);   // Center
           push(0x1D, 0x68, 0x46);   // Height 70
-          push(0x1D, 0x77, 0x02);   // Width 2
+          push(0x1D, 0x77, 0x02);   // Width 2 (evita desborde en 80 mm)
           push(0x1D, 0x48, 0x02);   // Text below
           push(0x1D, 0x6B, 0x49, code.length + 2, 0x7B, 0x42);
           txt(code);
@@ -429,26 +421,82 @@
       }
 
       push(0x1B, 0x61, 0x01);
-      txt(sep + wrap(esRecibo ? AVISO_RECIBO : AVISO_INGRESO, cols) + "\n\n\n\n");
+      txt(sep + wrap(esRecibo ? AVISO_RECIBO : AVISO_INGRESO, cols) + "\n\n\n\n\n");
       push(0x1D, 0x56, 0x42, 0x00); // Partial cut
 
       const b64 = btoa(String.fromCharCode(...bytes));
       window.location.href = "rawbt:base64," + b64;
     }
 
+    // ======= GESTIÓN MULTIPLATAFORMA (WINDOWS / ANDROID / iOS) =======
+    const ua = navigator.userAgent;
+    const esAndroid = /Android/i.test(ua);
+    const esIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+    function getModoAuto() {
+      const guardado = localStorage.getItem("dup_auto_modo");
+      if (guardado) return guardado;
+      if (esIOS) return "off"; // Safari bloquea window.print() automático
+      return "web";            // Seguro en PC y en Android sin RawBT
+    }
+
+    function actualizarUIAuto() {
+      const modo = getModoAuto();
+      const btn = document.getElementById("btnAuto");
+      const info = document.getElementById("infoSO");
+
+      if (modo === "rawbt") {
+        btn.textContent = "Auto: BT Directo (RawBT)";
+        btn.classList.add("activo");
+      } else if (modo === "web") {
+        btn.textContent = "Auto: Impresión Web (80 mm)";
+        btn.classList.add("activo");
+      } else {
+        btn.textContent = "Auto: Manual (OFF)";
+        btn.classList.remove("activo");
+      }
+
+      if (esIOS) {
+        info.textContent = "iOS: Toca 'Imprimir (80 mm)' para enviar a AirPrint o impresora de red.";
+      } else if (esAndroid) {
+        info.textContent = "Android: Usa impresión del sistema o cambia a 'BT Directo' si instalaste RawBT.";
+      } else {
+        info.textContent = "PC (Windows): Papel POS 80 mm listo para impresión directa.";
+      }
+    }
+
+    function ciclarAuto() {
+      const actual = getModoAuto();
+      let siguiente = "off";
+      if (esAndroid) {
+        siguiente = actual === "web" ? "rawbt" : (actual === "rawbt" ? "off" : "web");
+      } else {
+        siguiente = actual === "web" ? "off" : "web";
+      }
+      localStorage.setItem("dup_auto_modo", siguiente);
+      actualizarUIAuto();
+    }
+
     // ======= ARRANQUE =======
-    actualizarBtnAuto();
-    if (!/Android/i.test(navigator.userAgent)) {
+    if (!esAndroid) {
       document.getElementById("btnRawBT").style.display = "none";
     }
+    actualizarUIAuto();
     renderTicket();
 
     window.addEventListener("afterprint", () => {
-      if (!/Android|iPhone|iPad/i.test(navigator.userAgent)) window.close();
+      if (!esAndroid && !esIOS) window.close();
     });
 
-    if (localStorage.getItem("dup_auto") !== "off") {
-      setTimeout(() => window.print(), 150);
+    const modoInicio = getModoAuto();
+    if (modoInicio !== "off") {
+      setTimeout(() => {
+        if (modoInicio === "rawbt" && esAndroid) {
+          imprimirRawBT();
+        } else {
+          window.print();
+        }
+      }, 150);
     }
   </script>
 </body>
