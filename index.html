@@ -203,7 +203,7 @@
       return SEDES.tunal;
     }
 
-    // ======= GENERADOR CODE 128B EN SVG PURO (0 ms, sin internet) =======
+    // ======= MOTOR ÚNICO CODE 128B (Web SVG + RawBT ESC/POS Raster) =======
     const C128 = [
       "212222","222122","222221","121223","121322","131222","122213","122312","132212","221213",
       "221312","231212","112232","122132","122231","113222","123122","123221","223211","221132",
@@ -218,15 +218,24 @@
       "114131","311141","411131","211412","211214","211232","2331112"
     ];
 
-    function barcodeSVG(texto) {
+    function buildCode128Codes(texto) {
       const clean = ascii(texto).toUpperCase();
-      if (!clean) return "";
+      if (!clean) return null;
       const codes = [104]; // Start B
-      for (let i = 0; i < clean.length; i++) codes.push(clean.charCodeAt(i) - 32);
+      for (let i = 0; i < clean.length; i++) {
+        const val = clean.charCodeAt(i) - 32;
+        if (val >= 0 && val < 95) codes.push(val);
+      }
+      if (codes.length === 1) return null;
       let sum = codes[0];
       for (let i = 1; i < codes.length; i++) sum += codes[i] * i;
-      codes.push(sum % 103, 106);
+      codes.push(sum % 103, 106); // Checksum + Stop
+      return codes;
+    }
 
+    function barcodeSVG(texto) {
+      const codes = buildCode128Codes(texto);
+      if (!codes) return "";
       let x = 10;
       let rects = "";
       codes.forEach(c => {
@@ -237,8 +246,52 @@
           x += w;
         }
       });
-      const totalW = x + 10;
-      return `<svg viewBox="0 0 ${totalW} 54" preserveAspectRatio="none">${rects}</svg>`;
+      return `<svg viewBox="0 0 ${x + 10} 54" preserveAspectRatio="none">${rects}</svg>`;
+    }
+
+    // Dibuja el Code 128B como imagen raster ESC/POS (GS v 0): cero prefijos "{B"
+    function pushCode128Raster(bytes, texto, height = 64) {
+      const codes = buildCode128Codes(texto);
+      if (!codes) return false;
+      const mods = [];
+      codes.forEach(c => {
+        const p = C128[c];
+        for (let i = 0; i < p.length; i++) {
+          const bit = (i % 2 === 0) ? 1 : 0;
+          const w = parseInt(p[i], 10);
+          for (let k = 0; k < w; k++) mods.push(bit);
+        }
+      });
+
+      const maxDots = 544; // Seguro para cabezales POS de 80 mm (576 dots)
+      let scale = 3;
+      while (scale > 1 && (mods.length + 20) * scale > maxDots) scale--;
+      const quiet = 10 * scale;
+      const pxWidth = mods.length * scale + quiet * 2;
+      const widthBytes = Math.ceil(pxWidth / 8);
+      const paddedWidth = widthBytes * 8;
+      const leftPad = Math.floor((paddedWidth - mods.length * scale) / 2);
+
+      const rowBytes = new Uint8Array(widthBytes);
+      for (let i = 0; i < mods.length; i++) {
+        if (mods[i]) {
+          const startX = leftPad + i * scale;
+          for (let dx = 0; dx < scale; dx++) {
+            const x = startX + dx;
+            rowBytes[x >> 3] |= (0x80 >> (x & 7));
+          }
+        }
+      }
+
+      bytes.push(
+        0x1D, 0x76, 0x30, 0x00,
+        widthBytes & 0xFF, (widthBytes >> 8) & 0xFF,
+        height & 0xFF, (height >> 8) & 0xFF
+      );
+      for (let y = 0; y < height; y++) {
+        for (let b = 0; b < widthBytes; b++) bytes.push(rowBytes[b]);
+      }
+      return true;
     }
 
     // ======= DATOS DEL TICKET =======
@@ -362,10 +415,10 @@
 
       const esRecibo = data.modo === "recibo";
       push(0x1B, 0x40);             // Init
-      push(0x1B, 0x61, 0x01);       // Center
-      push(0x1B, 0x45, 0x01);       // Bold ON
+      push(0x1B, 0x61, 0x01);       // Centrar
+      push(0x1B, 0x45, 0x01);       // Negrita ON
       lnClean(data.sede.empresa);
-      push(0x1B, 0x45, 0x00);       // Bold OFF
+      push(0x1B, 0x45, 0x00);       // Negrita OFF
       lnClean(data.sede.nit);
       push(0x1B, 0x45, 0x01);
       lnClean(data.sede.sede);
@@ -376,12 +429,12 @@
       push(0x1B, 0x45, 0x01);
       ln(esRecibo ? "RECIBO DE PAGO" : "TICKET DE INGRESO");
       ln(sep);
-      push(0x1D, 0x21, 0x11);       // Double width & height
+      push(0x1D, 0x21, 0x11);       // Doble ancho y alto
       lnClean(data.placa);
-      push(0x1D, 0x21, 0x00);       // Normal size
+      push(0x1D, 0x21, 0x00);       // Tamaño normal
       push(0x1B, 0x45, 0x00);
       ln(sep);
-      push(0x1B, 0x61, 0x00);       // Left
+      push(0x1B, 0x61, 0x00);       // Izquierda
 
       row("Ref:", "#" + data.id);
       if (data.veh) row("Vehiculo:", data.veh);
@@ -402,7 +455,7 @@
         push(0x1B, 0x45, 0x01);
         row("TOTAL A PAGAR:", cop(data.total));
         push(0x1B, 0x45, 0x00);
-        if (data.fp) row("Forma pago:", data.fp);
+        if (data.fp) row("Forma de pago:", data.fp);
         if (data.fp.toLowerCase() === "mixto") {
           row("- Efectivo:", cop(data.me));
           row("- Plataforma:", cop(data.mp));
@@ -417,29 +470,27 @@
       if (data.op) { ln(sep); row("Atendio:", data.op); }
       if (data.obs) lnWrap("Obs: " + data.obs);
 
-      // Código de barras Code 128B solo en ticket de ingreso (HRI OFF para evitar "{B")
+      // Código de barras Code 128B como imagen raster ESC/POS (sin prefijo "{B")
       if (!esRecibo) {
         const code = ascii(data.placa).toUpperCase();
         if (code) {
           nl(1);
-          push(0x1B, 0x61, 0x01);   // Center
-          push(0x1D, 0x68, 0x46);   // Height 70
-          push(0x1D, 0x77, 0x02);   // Width 2 (seguro en 80 mm)
-          push(0x1D, 0x48, 0x00);   // HRI OFF (evita imprimir "{B")
-          push(0x1D, 0x6B, 0x49, code.length + 2, 0x7B, 0x42);
-          raw(code);
-          ln(code);                 // Texto limpio debajo de las barras
+          push(0x1B, 0x61, 0x01);   // Centrar
+          if (pushCode128Raster(bytes, code, 64)) {
+            ln(code);               // Placa limpia debajo de las barras
+          }
         }
       }
 
-      push(0x1B, 0x61, 0x01);       // Center
+      push(0x1B, 0x61, 0x01);       // Centrar
       ln(sep);
       lnWrap(esRecibo ? AVISO_RECIBO : AVISO_INGRESO);
-      nl(4);                        // Avance limpio antes del corte
+      nl(4);                        // Avance antes del corte
       push(0x1D, 0x56, 0x42, 0x00); // Corte parcial
 
-      const b64 = btoa(String.fromCharCode(...bytes));
-      window.location.href = "rawbt:base64," + b64;
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      window.location.href = "rawbt:base64," + btoa(bin);
     }
 
     // ======= GESTIÓN MULTIPLATAFORMA (WINDOWS / ANDROID / iOS) =======
