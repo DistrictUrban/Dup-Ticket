@@ -171,11 +171,14 @@
     };
     const ascii = (s) => String(s || "")
       .replace(/[–—]/g, "-")
+      .replace(/\u00A0/g, " ")
       .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^\x20-\x7E]/g, "");
+      .replace(/[^\x20-\x7E]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
 
-    function wrap(texto, ancho = 48) {
-      const palabras = ascii(texto).split(/\s+/).filter(Boolean);
+    function wrapLines(texto, ancho = 48) {
+      const palabras = ascii(texto).split(" ").filter(Boolean);
       const lineas = [];
       let actual = "";
       for (const p of palabras) {
@@ -189,7 +192,7 @@
         }
       }
       if (actual) lineas.push(actual);
-      return lineas.join("\n") + "\n";
+      return lineas;
     }
 
     function detectarSede(appName) {
@@ -216,7 +219,7 @@
     ];
 
     function barcodeSVG(texto) {
-      const clean = ascii(texto).toUpperCase().trim();
+      const clean = ascii(texto).toUpperCase();
       if (!clean) return "";
       const codes = [104]; // Start B
       for (let i = 0; i < clean.length; i++) codes.push(clean.charCodeAt(i) - 32);
@@ -337,53 +340,61 @@
     // ======= IMPRESIÓN DIRECTA BLUETOOTH ESC/POS 80 mm EN ANDROID (RawBT) =======
     function imprimirRawBT() {
       const cols = 48; // Estándar POS térmico 80 mm
-      const sep = "-".repeat(cols) + "\n";
+      const sep = "-".repeat(cols);
       const bytes = [];
       const push = (...arr) => arr.forEach(b => bytes.push(b));
-      const txt = (s) => {
-        const clean = ascii(s);
-        for (let i = 0; i < clean.length; i++) bytes.push(clean.charCodeAt(i));
+      const raw = (s) => {
+        for (let i = 0; i < s.length; i++) bytes.push(s.charCodeAt(i) & 0x7F);
       };
+      const nl = (n = 1) => { for (let i = 0; i < n; i++) bytes.push(0x0A); };
+      const ln = (s = "") => { if (s) raw(s); bytes.push(0x0A); };
+      const lnClean = (s) => ln(ascii(s));
+      const lnWrap = (s) => wrapLines(s, cols).forEach(line => ln(line));
       const row = (l, r) => {
         const a = ascii(l), b = ascii(r);
-        const sp = Math.max(1, cols - a.length - b.length);
-        txt(a + " ".repeat(sp) + b + "\n");
+        if (a.length + 1 + b.length <= cols) {
+          ln(a + " ".repeat(cols - a.length - b.length) + b);
+        } else {
+          ln(a);
+          wrapLines(b, cols).forEach(line => ln(line));
+        }
       };
 
       const esRecibo = data.modo === "recibo";
       push(0x1B, 0x40);             // Init
       push(0x1B, 0x61, 0x01);       // Center
       push(0x1B, 0x45, 0x01);       // Bold ON
-      txt(data.sede.empresa + "\n");
+      lnClean(data.sede.empresa);
       push(0x1B, 0x45, 0x00);       // Bold OFF
-      txt(data.sede.nit + "\n");
+      lnClean(data.sede.nit);
       push(0x1B, 0x45, 0x01);
-      txt(data.sede.sede + "\n");
+      lnClean(data.sede.sede);
       push(0x1B, 0x45, 0x00);
-      txt(data.sede.dir + "\n");
-      if (data.sede.tel) txt("Tel: " + data.sede.tel + "\n");
-      txt(sep);
+      lnClean(data.sede.dir);
+      if (data.sede.tel) lnClean("Tel: " + data.sede.tel);
+      ln(sep);
       push(0x1B, 0x45, 0x01);
-      txt((esRecibo ? "RECIBO DE PAGO" : "TICKET DE INGRESO") + "\n");
-      txt(sep);
+      ln(esRecibo ? "RECIBO DE PAGO" : "TICKET DE INGRESO");
+      ln(sep);
       push(0x1D, 0x21, 0x11);       // Double width & height
-      txt(data.placa + "\n");
+      lnClean(data.placa);
       push(0x1D, 0x21, 0x00);       // Normal size
       push(0x1B, 0x45, 0x00);
+      ln(sep);
       push(0x1B, 0x61, 0x00);       // Left
 
       row("Ref:", "#" + data.id);
       if (data.veh) row("Vehiculo:", data.veh);
       if (data.ting) row("Tipo:", data.ting);
       if (data.mod) row("Modalidad:", data.mod);
-      txt(sep);
+      ln(sep);
       row("Ingreso:", `${data.fing} ${data.hing}`.trim());
 
       if (esRecibo) {
         row("Salida:", `${data.fsal} ${data.hsal}`.trim());
         if (data.tiempo) row("Tiempo:", data.tiempo);
-        if (data.notif) txt(wrap("Tarifa: " + data.notif, cols));
-        txt(sep);
+        if (data.notif) lnWrap("Tarifa: " + data.notif);
+        ln(sep);
         if (data.abono > 0) {
           row("Abono previo:", cop(data.abono));
           if (data.fpab) row("Pago abono:", data.fpab);
@@ -393,36 +404,39 @@
         push(0x1B, 0x45, 0x00);
         if (data.fp) row("Forma pago:", data.fp);
         if (data.fp.toLowerCase() === "mixto") {
-          row(" - Efectivo:", cop(data.me));
-          row(" - Plataforma:", cop(data.mp));
+          row("- Efectivo:", cop(data.me));
+          row("- Plataforma:", cop(data.mp));
         }
         if (data.cambio > 0) row("Cambio:", cop(data.cambio));
       } else if (data.abono > 0) {
-        txt(sep);
+        ln(sep);
         row("Abono recibido:", cop(data.abono));
         if (data.fpab) row("Medio abono:", data.fpab);
       }
 
-      if (data.op) { txt(sep); row("Atendio:", data.op); }
-      if (data.obs) txt(wrap("Obs: " + data.obs, cols));
+      if (data.op) { ln(sep); row("Atendio:", data.op); }
+      if (data.obs) lnWrap("Obs: " + data.obs);
 
-      // Código de barras nativo Code 128B solo en ticket de ingreso (módulo 2 = seguro hasta 21 chars)
+      // Código de barras Code 128B solo en ticket de ingreso (HRI OFF para evitar "{B")
       if (!esRecibo) {
-        const code = ascii(data.placa).toUpperCase().trim();
+        const code = ascii(data.placa).toUpperCase();
         if (code) {
+          nl(1);
           push(0x1B, 0x61, 0x01);   // Center
           push(0x1D, 0x68, 0x46);   // Height 70
-          push(0x1D, 0x77, 0x02);   // Width 2 (evita desborde en 80 mm)
-          push(0x1D, 0x48, 0x02);   // Text below
+          push(0x1D, 0x77, 0x02);   // Width 2 (seguro en 80 mm)
+          push(0x1D, 0x48, 0x00);   // HRI OFF (evita imprimir "{B")
           push(0x1D, 0x6B, 0x49, code.length + 2, 0x7B, 0x42);
-          txt(code);
-          txt("\n");
+          raw(code);
+          ln(code);                 // Texto limpio debajo de las barras
         }
       }
 
-      push(0x1B, 0x61, 0x01);
-      txt(sep + wrap(esRecibo ? AVISO_RECIBO : AVISO_INGRESO, cols) + "\n\n\n\n\n");
-      push(0x1D, 0x56, 0x42, 0x00); // Partial cut
+      push(0x1B, 0x61, 0x01);       // Center
+      ln(sep);
+      lnWrap(esRecibo ? AVISO_RECIBO : AVISO_INGRESO);
+      nl(4);                        // Avance limpio antes del corte
+      push(0x1D, 0x56, 0x42, 0x00); // Corte parcial
 
       const b64 = btoa(String.fromCharCode(...bytes));
       window.location.href = "rawbt:base64," + b64;
