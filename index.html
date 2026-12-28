@@ -39,14 +39,14 @@
       cursor: pointer;
     }
     .btn-print { background: #10b981; color: #fff; }
-    .btn-bt { background: #2563eb; color: #fff; }
     .btn-auto { background: #374151; color: #d1d5db; font-size: 12px; padding: 8px; }
     .btn-auto.activo { background: #059669; color: #fff; }
     .info-so { font-size: 11px; color: #9ca3af; text-align: center; }
 
-    /* Formato POS Térmico 80 mm (área imprimible real ~72 mm) */
+    /* Vista en pantalla: simulación real de rollo térmico POS 80 mm (área útil 72 mm) */
     .ticket {
       width: 80mm;
+      max-width: 100%;
       background: #fff;
       padding: 3mm 4mm;
       box-shadow: 0 4px 16px rgba(0,0,0,0.18);
@@ -70,8 +70,13 @@
       font-weight: 900;
       letter-spacing: 2.5px;
       margin: 6px 0;
-      padding: 4px 0;
+      padding: 4px 2px;
       border: 2px solid #000;
+      word-break: break-word;
+    }
+    .placa.placa-larga {
+      font-size: 20px;
+      letter-spacing: 1.2px;
     }
     .linea { border-top: 1px dashed #000; margin: 6px 0; }
     .fila {
@@ -95,11 +100,28 @@
     .obs { font-size: 11px; margin-top: 4px; word-break: break-word; }
     .pie { font-size: 10px; margin-top: 7px; text-align: center; line-height: 1.3; }
 
+    /* Calibración exacta para cabezal térmico POS 80 mm (72 mm imprimibles) */
     @media print {
       @page { size: 80mm auto; margin: 0; }
-      body { background: #fff; padding: 0; margin: 0; display: block; }
+      html, body {
+        width: 100%;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #fff !important;
+        display: block;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
       .barra { display: none !important; }
-      .ticket { width: 80mm; box-shadow: none; padding: 2mm 4mm; margin: 0; }
+      .ticket {
+        width: 72mm;
+        max-width: 100%;
+        box-shadow: none !important;
+        padding: 2mm 0;
+        margin: 0 auto;
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
     }
   </style>
 </head>
@@ -107,10 +129,9 @@
   <div class="barra">
     <div class="barra-fila">
       <button class="btn btn-print" onclick="imprimirNativo()">Imprimir (80 mm)</button>
-      <button class="btn btn-bt" id="btnRawBT" onclick="imprimirRawBT()">BT Directo (Android)</button>
     </div>
     <div class="barra-fila">
-      <button class="btn btn-auto" id="btnAuto" onclick="ciclarAuto()">Auto: Web (80 mm)</button>
+      <button class="btn btn-auto" id="btnAuto" onclick="toggleAuto()">Auto-impresión: ON (80 mm)</button>
     </div>
     <div class="info-so" id="infoSO"></div>
   </div>
@@ -118,7 +139,7 @@
   <div class="ticket" id="ticket"></div>
 
   <script>
-    // ======= CONFIGURACIÓN DE SEDES =======
+    // ======= CONFIGURACIÓN DE SEDES (Respaldo automático si la app no envía parámetros) =======
     const SEDES = {
       tunal: {
         empresa: "District Urban S.A.S",
@@ -152,7 +173,7 @@
 
     const AVISO_INGRESO =
       "Conserve este tiquete para retirar su vehículo. " +
-      "En caso de pérdida del tiquete, se cobrarán $5.000 por reposición y deberá acreditar propiedad del vehículo con la Tarjeta de Propiedad. " +
+      "Si pierde este tiquete se le cobrarán $5.000 por reposición y deberá acreditar propiedad del vehículo con la Tarjeta de Propiedad. " +
       "District Urban S.A.S. NO se hace responsable por objetos dejados en el vehículo, ni por daños derivados de fuerza mayor o actos de terceros.";
     const AVISO_RECIBO = "¡Gracias por confiar en nuestro servicio!";
 
@@ -161,7 +182,11 @@
     const get = (k, def = "") => (q.get(k) || def).trim();
     const esc = (s) => String(s || "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
     const num = (v) => {
-      const n = parseInt(String(v || "0").replace(/[^\d-]/g, ""), 10);
+      const limpio = String(v || "0")
+        .trim()
+        .replace(/[.,]\d{1,2}$/, "")
+        .replace(/[^\d-]/g, "");
+      const n = parseInt(limpio, 10);
       return isNaN(n) ? 0 : n;
     };
     const cop = (n) => {
@@ -177,24 +202,6 @@
       .replace(/\s+/g, " ")
       .trim();
 
-    function wrapLines(texto, ancho = 48) {
-      const palabras = ascii(texto).split(" ").filter(Boolean);
-      const lineas = [];
-      let actual = "";
-      for (const p of palabras) {
-        if (!actual) {
-          actual = p;
-        } else if ((actual.length + 1 + p.length) <= ancho) {
-          actual += " " + p;
-        } else {
-          lineas.push(actual);
-          actual = p;
-        }
-      }
-      if (actual) lineas.push(actual);
-      return lineas;
-    }
-
     function detectarSede(appName) {
       const a = ascii(appName).toLowerCase();
       if (a.includes("alfa")) return SEDES.alfa;
@@ -203,7 +210,21 @@
       return SEDES.tunal;
     }
 
-    // ======= MOTOR ÚNICO CODE 128B (Web SVG + RawBT ESC/POS Raster) =======
+    function resolverSede() {
+      const base = detectarSede(get("app"));
+      const dinamico = q.has("sede") || q.has("dir") || q.has("emp");
+      const nitRaw = get("nit") || base.nit;
+      const nit = nitRaw && !/^nit\b/i.test(nitRaw) ? "NIT: " + nitRaw : nitRaw;
+      return {
+        empresa: get("emp") || base.empresa,
+        nit,
+        sede: get("sede") || base.sede,
+        dir: get("dir") || base.dir,
+        tel: dinamico ? get("tel") : (get("tel") || base.tel)
+      };
+    }
+
+    // ======= GENERADOR CODE 128B EN SVG PURO (crispEdges sin suavizado gris) =======
     const C128 = [
       "212222","222122","222221","121223","121322","131222","122213","122312","132212","221213",
       "221312","231212","112232","122132","122231","113222","123122","123221","223211","221132",
@@ -246,58 +267,15 @@
           x += w;
         }
       });
-      return `<svg viewBox="0 0 ${x + 10} 54" preserveAspectRatio="none">${rects}</svg>`;
-    }
-
-    // Dibuja el Code 128B como imagen raster ESC/POS (GS v 0): cero prefijos "{B"
-    function pushCode128Raster(bytes, texto, height = 64) {
-      const codes = buildCode128Codes(texto);
-      if (!codes) return false;
-      const mods = [];
-      codes.forEach(c => {
-        const p = C128[c];
-        for (let i = 0; i < p.length; i++) {
-          const bit = (i % 2 === 0) ? 1 : 0;
-          const w = parseInt(p[i], 10);
-          for (let k = 0; k < w; k++) mods.push(bit);
-        }
-      });
-
-      const maxDots = 544; // Seguro para cabezales POS de 80 mm (576 dots)
-      let scale = 3;
-      while (scale > 1 && (mods.length + 20) * scale > maxDots) scale--;
-      const quiet = 10 * scale;
-      const pxWidth = mods.length * scale + quiet * 2;
-      const widthBytes = Math.ceil(pxWidth / 8);
-      const paddedWidth = widthBytes * 8;
-      const leftPad = Math.floor((paddedWidth - mods.length * scale) / 2);
-
-      const rowBytes = new Uint8Array(widthBytes);
-      for (let i = 0; i < mods.length; i++) {
-        if (mods[i]) {
-          const startX = leftPad + i * scale;
-          for (let dx = 0; dx < scale; dx++) {
-            const x = startX + dx;
-            rowBytes[x >> 3] |= (0x80 >> (x & 7));
-          }
-        }
-      }
-
-      bytes.push(
-        0x1D, 0x76, 0x30, 0x00,
-        widthBytes & 0xFF, (widthBytes >> 8) & 0xFF,
-        height & 0xFF, (height >> 8) & 0xFF
-      );
-      for (let y = 0; y < height; y++) {
-        for (let b = 0; b < widthBytes; b++) bytes.push(rowBytes[b]);
-      }
-      return true;
+      const totalW = x + 10;
+      const renderW = Math.min(264, Math.round(totalW * 1.6));
+      return `<svg width="${renderW}" height="54" viewBox="0 0 ${totalW} 54" preserveAspectRatio="none" shape-rendering="crispEdges">${rects}</svg>`;
     }
 
     // ======= DATOS DEL TICKET =======
     const data = {
       modo: get("modo", "ingreso").toLowerCase(),
-      sede: detectarSede(get("app")),
+      sede: resolverSede(),
       id: get("id", "00000000"),
       placa: get("placa", "SIN-PLACA").toUpperCase(),
       veh: get("veh"),
@@ -327,6 +305,7 @@
 
     function renderTicket() {
       const esRecibo = data.modo === "recibo";
+      const clasePlaca = data.placa.length > 9 ? "placa placa-larga" : "placa";
       let html = `
         <div class="centro">
           <div class="titulo">${esc(data.sede.empresa)}</div>
@@ -335,7 +314,7 @@
           <div class="subtitulo">${esc(data.sede.dir)}</div>
           ${data.sede.tel ? `<div class="subtitulo">Tel: ${esc(data.sede.tel)}</div>` : ""}
           <div class="badge">${esRecibo ? "RECIBO DE PAGO" : "TIQUETE DE INGRESO"}</div>
-          <div class="placa">${esc(data.placa)}</div>
+          <div class="${clasePlaca}">${esc(data.placa)}</div>
         </div>
         ${fila("Ref:", "#" + data.id)}
         ${fila("Vehículo:", data.veh)}
@@ -351,10 +330,13 @@
         if (data.notif) html += `<div class="obs"><strong>Tarifa:</strong> ${esc(data.notif)}</div>`;
         html += `<div class="linea"></div>`;
         if (data.abono > 0) {
-          html += fila("Abono previo:", cop(data.abono));
-          if (data.fpab) html += fila("Pago abono:", data.fpab);
+          html += fila("Abono:", cop(data.abono));
+          if (data.fpab) html += fila("Abonado en:", data.fpab);
         }
         html += `<div class="fila total"><span>TOTAL A PAGAR</span><span>${cop(data.total)}</span></div>`;
+        if (data.abono > 0 && data.total > data.abono) {
+          html += fila("Saldo cancelado:", cop(data.total - data.abono));
+        }
         if (data.fp) html += fila("Forma de pago:", data.fp);
         if (data.fp.toLowerCase() === "mixto") {
           html += fila("  - Efectivo:", cop(data.me));
@@ -365,7 +347,7 @@
         if (data.abono > 0) {
           html += `<div class="linea"></div>`;
           html += fila("Abono recibido:", cop(data.abono));
-          if (data.fpab) html += fila("Medio abono:", data.fpab);
+          if (data.fpab) html += fila("Abonado en:", data.fpab);
         }
       }
 
@@ -390,109 +372,6 @@
 
     function imprimirNativo() { window.print(); }
 
-    // ======= IMPRESIÓN DIRECTA BLUETOOTH ESC/POS 80 mm EN ANDROID (RawBT) =======
-    function imprimirRawBT() {
-      const cols = 48; // Estándar POS térmico 80 mm
-      const sep = "-".repeat(cols);
-      const bytes = [];
-      const push = (...arr) => arr.forEach(b => bytes.push(b));
-      const raw = (s) => {
-        for (let i = 0; i < s.length; i++) bytes.push(s.charCodeAt(i) & 0x7F);
-      };
-      const nl = (n = 1) => { for (let i = 0; i < n; i++) bytes.push(0x0A); };
-      const ln = (s = "") => { if (s) raw(s); bytes.push(0x0A); };
-      const lnClean = (s) => ln(ascii(s));
-      const lnWrap = (s) => wrapLines(s, cols).forEach(line => ln(line));
-      const row = (l, r) => {
-        const a = ascii(l), b = ascii(r);
-        if (a.length + 1 + b.length <= cols) {
-          ln(a + " ".repeat(cols - a.length - b.length) + b);
-        } else {
-          ln(a);
-          wrapLines(b, cols).forEach(line => ln(line));
-        }
-      };
-
-      const esRecibo = data.modo === "recibo";
-      push(0x1B, 0x40);             // Init
-      push(0x1B, 0x61, 0x01);       // Centrar
-      push(0x1B, 0x45, 0x01);       // Negrita ON
-      lnClean(data.sede.empresa);
-      push(0x1B, 0x45, 0x00);       // Negrita OFF
-      lnClean(data.sede.nit);
-      push(0x1B, 0x45, 0x01);
-      lnClean(data.sede.sede);
-      push(0x1B, 0x45, 0x00);
-      lnClean(data.sede.dir);
-      if (data.sede.tel) lnClean("Tel: " + data.sede.tel);
-      ln(sep);
-      push(0x1B, 0x45, 0x01);
-      ln(esRecibo ? "RECIBO DE PAGO" : "TIQUETE DE INGRESO");
-      ln(sep);
-      push(0x1D, 0x21, 0x11);       // Doble ancho y alto
-      lnClean(data.placa);
-      push(0x1D, 0x21, 0x00);       // Tamaño normal
-      push(0x1B, 0x45, 0x00);
-      ln(sep);
-      push(0x1B, 0x61, 0x00);       // Izquierda
-
-      row("Ref:", "#" + data.id);
-      if (data.veh) row("Vehiculo:", data.veh);
-      if (data.ting) row("Tipo:", data.ting);
-      if (data.mod) row("Modalidad:", data.mod);
-      ln(sep);
-      row("Ingreso:", `${data.fing} ${data.hing}`.trim());
-
-      if (esRecibo) {
-        row("Salida:", `${data.fsal} ${data.hsal}`.trim());
-        if (data.tiempo) row("Tiempo:", data.tiempo);
-        if (data.notif) lnWrap("Tarifa: " + data.notif);
-        ln(sep);
-        if (data.abono > 0) {
-          row("Abono previo:", cop(data.abono));
-          if (data.fpab) row("Pago abono:", data.fpab);
-        }
-        push(0x1B, 0x45, 0x01);
-        row("TOTAL A PAGAR:", cop(data.total));
-        push(0x1B, 0x45, 0x00);
-        if (data.fp) row("Forma de pago:", data.fp);
-        if (data.fp.toLowerCase() === "mixto") {
-          row("- Efectivo:", cop(data.me));
-          row("- Plataforma:", cop(data.mp));
-        }
-        if (data.cambio > 0) row("Cambio:", cop(data.cambio));
-      } else if (data.abono > 0) {
-        ln(sep);
-        row("Abono recibido:", cop(data.abono));
-        if (data.fpab) row("Medio abono:", data.fpab);
-      }
-
-      if (data.op) { ln(sep); row("Usuario:", data.op); }
-      if (data.obs) lnWrap("Obs: " + data.obs);
-
-      // Código de barras Code 128B como imagen raster ESC/POS (sin prefijo "{B")
-      if (!esRecibo) {
-        const code = ascii(data.placa).toUpperCase();
-        if (code) {
-          nl(1);
-          push(0x1B, 0x61, 0x01);   // Centrar
-          if (pushCode128Raster(bytes, code, 64)) {
-            ln(code);               // Placa limpia debajo de las barras
-          }
-        }
-      }
-
-      push(0x1B, 0x61, 0x01);       // Centrar
-      ln(sep);
-      lnWrap(esRecibo ? AVISO_RECIBO : AVISO_INGRESO);
-      nl(4);                        // Avance antes del corte
-      push(0x1D, 0x56, 0x42, 0x00); // Corte parcial
-
-      let bin = "";
-      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      window.location.href = "rawbt:base64," + btoa(bin);
-    }
-
     // ======= GESTIÓN MULTIPLATAFORMA (WINDOWS / ANDROID / iOS) =======
     const ua = navigator.userAgent;
     const esAndroid = /Android/i.test(ua);
@@ -500,9 +379,8 @@
 
     function getModoAuto() {
       const guardado = localStorage.getItem("dup_auto_modo");
-      if (guardado) return guardado;
-      if (esIOS) return "off"; // Safari bloquea window.print() automático
-      return "web";            // Seguro en PC y en Android sin RawBT
+      if (guardado === "web" || guardado === "off") return guardado;
+      return esIOS ? "off" : "web"; // Safari iOS bloquea window.print() automático
     }
 
     function actualizarUIAuto() {
@@ -510,42 +388,30 @@
       const btn = document.getElementById("btnAuto");
       const info = document.getElementById("infoSO");
 
-      if (modo === "rawbt") {
-        btn.textContent = "Auto: BT Directo (RawBT)";
-        btn.classList.add("activo");
-      } else if (modo === "web") {
-        btn.textContent = "Auto: Impresión Web (80 mm)";
+      if (modo === "web") {
+        btn.textContent = "Auto-impresión: ON (80 mm)";
         btn.classList.add("activo");
       } else {
-        btn.textContent = "Auto: Manual (OFF)";
+        btn.textContent = "Auto-impresión: OFF (Manual)";
         btn.classList.remove("activo");
       }
 
       if (esIOS) {
         info.textContent = "iOS: Toca 'Imprimir (80 mm)' para enviar a AirPrint o impresora de red.";
       } else if (esAndroid) {
-        info.textContent = "Android: Usa impresión del sistema o cambia a 'BT Directo' si instalaste RawBT.";
+        info.textContent = "Android: Impresión nativa del sistema (80 mm) lista para usar.";
       } else {
         info.textContent = "PC (Windows): Papel POS 80 mm listo para impresión directa.";
       }
     }
 
-    function ciclarAuto() {
-      const actual = getModoAuto();
-      let siguiente = "off";
-      if (esAndroid) {
-        siguiente = actual === "web" ? "rawbt" : (actual === "rawbt" ? "off" : "web");
-      } else {
-        siguiente = actual === "web" ? "off" : "web";
-      }
+    function toggleAuto() {
+      const siguiente = getModoAuto() === "web" ? "off" : "web";
       localStorage.setItem("dup_auto_modo", siguiente);
       actualizarUIAuto();
     }
 
     // ======= ARRANQUE =======
-    if (!esAndroid) {
-      document.getElementById("btnRawBT").style.display = "none";
-    }
     actualizarUIAuto();
     renderTicket();
 
@@ -553,15 +419,8 @@
       if (!esAndroid && !esIOS) window.close();
     });
 
-    const modoInicio = getModoAuto();
-    if (modoInicio !== "off") {
-      setTimeout(() => {
-        if (modoInicio === "rawbt" && esAndroid) {
-          imprimirRawBT();
-        } else {
-          window.print();
-        }
-      }, 150);
+    if (getModoAuto() === "web") {
+      requestAnimationFrame(() => setTimeout(() => window.print(), 150));
     }
   </script>
 </body>
