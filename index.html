@@ -87,6 +87,9 @@
     }
     .fila span:first-child { flex-shrink: 0; }
     .fila span:last-child { text-align: right; font-weight: 700; word-break: break-word; }
+    .fila.fila-wrap { align-items: center; }
+    .fila.fila-wrap span:first-child { flex-shrink: 1; }
+    .fila.fila-wrap span:last-child { flex-shrink: 0; white-space: nowrap; }
     .total {
       font-size: 16px;
       font-weight: 900;
@@ -177,9 +180,6 @@
       "Si pierde este tiquete se le cobrarán $5.000 por reposición y deberá acreditar propiedad del vehículo con la Tarjeta de Propiedad. " +
       "District Urban S.A.S. NO se hace responsable por objetos dejados en el vehículo, ni por daños derivados de fuerza mayor o actos de terceros.";
     const AVISO_RECIBO = "¡Gracias por confiar en nuestro servicio!";
-    const AVISO_MENSUALIDAD =
-      "Comprobante de pago de mensualidad/proporcional. Conserve este soporte. " +
-      "La vigencia está sujeta a la fecha límite indicada. ¡Gracias por confiar en nuestro servicio!";
 
     // ======= UTILIDADES =======
     const q = new URLSearchParams(window.location.search);
@@ -310,13 +310,13 @@
       fini: get("fini"),
       fprox: get("fprox"),
       ffin: get("ffin"),
-      vig: get("vig"),
       canon: num(get("canon"))
     };
 
-    function fila(etiqueta, valor) {
+    function fila(etiqueta, valor, claseExtra = "") {
       if (!valor) return "";
-      return `<div class="fila"><span>${esc(etiqueta)}</span><span>${esc(valor)}</span></div>`;
+      const cls = claseExtra ? `fila ${claseExtra}` : "fila";
+      return `<div class="${cls}"><span>${esc(etiqueta)}</span><span>${esc(valor)}</span></div>`;
     }
 
     function renderEncabezado(badgeTexto, identificador) {
@@ -341,20 +341,19 @@
 
       let html = renderEncabezado("RECIBO DE PAGO", identificador);
       html += fila("Contrato:", "#" + data.id);
+      if (data.fini) html += fila("Inicio de Contrato:", data.fini);
       html += fila("Arrendatario:", data.arr);
       html += fila("Documento:", data.doc);
-      html += fila("Tipo:", data.ting);
+      html += fila("Tipo de Ingreso:", data.ting);
       if (data.conv) html += fila("Convenio:", data.conv);
       html += `<div class="linea"></div>`;
       html += fila("Vehículo:", data.veh);
       if (marcaColor) html += fila("Marca/Color:", marcaColor);
       html += fila("Plan:", data.mod);
       html += `<div class="linea"></div>`;
-      html += fila("Fecha pago:", data.fpago);
-      if (data.fini) html += fila("Inicio contrato:", data.fini);
-      if (data.fprox) html += fila("Próx. pago máx.:", data.fprox);
+      html += fila("Fecha de Pago:", data.fpago);
+      if (data.fprox) html += fila("Fecha Máxima Próximo Pago:", data.fprox, "fila-wrap");
       if (data.ffin) html += fila("Válido hasta:", data.ffin);
-      if (data.vig) html += fila("Vigencia:", data.vig);
       html += `<div class="linea"></div>`;
       html += `<div class="fila total"><span>VALOR PAGADO</span><span>${cop(data.total)}</span></div>`;
       if (data.canon > 0 && data.canon !== data.total) {
@@ -363,7 +362,7 @@
       if (data.fp) html += fila("Forma de pago:", data.fp);
       if (data.op) html += `<div class="linea"></div>` + fila("Usuario:", data.op);
       if (data.obs) html += `<div class="obs"><strong>Obs:</strong> ${esc(data.obs)}</div>`;
-      html += `<div class="linea"></div><div class="pie">${esc(AVISO_MENSUALIDAD)}</div>`;
+      html += `<div class="linea"></div><div class="pie">${esc(AVISO_RECIBO)}</div>`;
       return html;
     }
 
