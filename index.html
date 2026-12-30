@@ -85,7 +85,8 @@
       gap: 8px;
       margin: 2.5px 0;
     }
-    .fila span:last-child { text-align: right; font-weight: 700; }
+    .fila span:first-child { flex-shrink: 0; }
+    .fila span:last-child { text-align: right; font-weight: 700; word-break: break-word; }
     .total {
       font-size: 16px;
       font-weight: 900;
@@ -176,6 +177,9 @@
       "Si pierde este tiquete se le cobrarán $5.000 por reposición y deberá acreditar propiedad del vehículo con la Tarjeta de Propiedad. " +
       "District Urban S.A.S. NO se hace responsable por objetos dejados en el vehículo, ni por daños derivados de fuerza mayor o actos de terceros.";
     const AVISO_RECIBO = "¡Gracias por confiar en nuestro servicio!";
+    const AVISO_MENSUALIDAD =
+      "Comprobante de pago de mensualidad/proporcional. Conserve este soporte. " +
+      "La vigencia está sujeta a la fecha límite indicada. ¡Gracias por confiar en nuestro servicio!";
 
     // ======= UTILIDADES =======
     const q = new URLSearchParams(window.location.search);
@@ -295,7 +299,19 @@
       mp: num(get("mp")),
       cambio: num(get("cambio")),
       op: get("op"),
-      obs: get("obs")
+      obs: get("obs"),
+      // Parámetros específicos de modo=mensualidad
+      arr: get("arr"),
+      doc: get("doc"),
+      marca: get("marca"),
+      color: get("color"),
+      conv: get("conv"),
+      fpago: get("fpago"),
+      fini: get("fini"),
+      fprox: get("fprox"),
+      ffin: get("ffin"),
+      vig: get("vig"),
+      canon: num(get("canon"))
     };
 
     function fila(etiqueta, valor) {
@@ -303,19 +319,63 @@
       return `<div class="fila"><span>${esc(etiqueta)}</span><span>${esc(valor)}</span></div>`;
     }
 
-    function renderTicket() {
-      const esRecibo = data.modo === "recibo";
-      const clasePlaca = data.placa.length > 9 ? "placa placa-larga" : "placa";
-      let html = `
+    function renderEncabezado(badgeTexto, identificador) {
+      const idMostrar = (identificador || "SIN-PLACA").toUpperCase();
+      const clasePlaca = idMostrar.length > 9 ? "placa placa-larga" : "placa";
+      return `
         <div class="centro">
           <div class="titulo">${esc(data.sede.empresa)}</div>
           <div class="subtitulo">${esc(data.sede.nit)}</div>
           <div class="subtitulo"><strong>${esc(data.sede.sede)}</strong></div>
           <div class="subtitulo">${esc(data.sede.dir)}</div>
           ${data.sede.tel ? `<div class="subtitulo">Tel: ${esc(data.sede.tel)}</div>` : ""}
-          <div class="badge">${esRecibo ? "RECIBO DE PAGO" : "TIQUETE DE INGRESO"}</div>
-          <div class="${clasePlaca}">${esc(data.placa)}</div>
+          <div class="badge">${esc(badgeTexto)}</div>
+          <div class="${clasePlaca}">${esc(idMostrar)}</div>
         </div>
+      `;
+    }
+
+    function renderMensualidad() {
+      const identificador = data.placa && data.placa !== "SIN-PLACA" ? data.placa : (data.veh || "MENSUALIDAD");
+      const marcaColor = [data.marca, data.color].filter(Boolean).join(" / ");
+
+      let html = renderEncabezado("RECIBO DE PAGO", identificador);
+      html += fila("Contrato:", "#" + data.id);
+      html += fila("Arrendatario:", data.arr);
+      html += fila("Documento:", data.doc);
+      html += fila("Tipo:", data.ting);
+      if (data.conv) html += fila("Convenio:", data.conv);
+      html += `<div class="linea"></div>`;
+      html += fila("Vehículo:", data.veh);
+      if (marcaColor) html += fila("Marca/Color:", marcaColor);
+      html += fila("Plan:", data.mod);
+      html += `<div class="linea"></div>`;
+      html += fila("Fecha pago:", data.fpago);
+      if (data.fini) html += fila("Inicio contrato:", data.fini);
+      if (data.fprox) html += fila("Próx. pago máx.:", data.fprox);
+      if (data.ffin) html += fila("Válido hasta:", data.ffin);
+      if (data.vig) html += fila("Vigencia:", data.vig);
+      html += `<div class="linea"></div>`;
+      html += `<div class="fila total"><span>VALOR PAGADO</span><span>${cop(data.total)}</span></div>`;
+      if (data.canon > 0 && data.canon !== data.total) {
+        html += fila("Canon mensual:", cop(data.canon));
+      }
+      if (data.fp) html += fila("Forma de pago:", data.fp);
+      if (data.op) html += `<div class="linea"></div>` + fila("Usuario:", data.op);
+      if (data.obs) html += `<div class="obs"><strong>Obs:</strong> ${esc(data.obs)}</div>`;
+      html += `<div class="linea"></div><div class="pie">${esc(AVISO_MENSUALIDAD)}</div>`;
+      return html;
+    }
+
+    function renderTicket() {
+      if (data.modo === "mensualidad") {
+        document.getElementById("ticket").innerHTML = renderMensualidad();
+        return;
+      }
+
+      const esRecibo = data.modo === "recibo";
+      let html = `
+        ${renderEncabezado(esRecibo ? "RECIBO DE PAGO" : "TIQUETE DE INGRESO", data.placa)}
         ${fila("Ref:", "#" + data.id)}
         ${fila("Vehículo:", data.veh)}
         ${fila("Tipo:", data.ting)}
