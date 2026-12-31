@@ -429,12 +429,30 @@
       document.getElementById("ticket").innerHTML = html;
     }
 
-    function imprimirNativo() { window.print(); }
-
-    // ======= GESTIÓN MULTIPLATAFORMA (WINDOWS / ANDROID / iOS) =======
+    // ======= GESTIÓN MULTIPLATAFORMA (WINDOWS / ANDROID / iOS — INCLUYE MODO ESCRITORIO MÓVIL) =======
     const ua = navigator.userAgent;
-    const esAndroid = /Android/i.test(ua);
-    const esIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const tieneTouch = (navigator.maxTouchPoints || 0) > 0 || ("ontouchstart" in window);
+    const punteroGrueso = Boolean(
+      window.matchMedia && (
+        window.matchMedia("(pointer: coarse)").matches ||
+        window.matchMedia("(hover: none)").matches
+      )
+    );
+    const esWindows = /Windows NT/i.test(ua);
+    const esIOS =
+      /iPad|iPhone|iPod/i.test(ua) ||
+      (/Macintosh/i.test(ua) && tieneTouch);
+    const esAndroid =
+      /Android/i.test(ua) ||
+      (!esIOS && !esWindows && (tieneTouch || punteroGrueso));
+    const esMovil = esAndroid || esIOS || punteroGrueso;
+
+    let tInicioPrint = 0;
+
+    function imprimirNativo() {
+      tInicioPrint = Date.now();
+      window.print();
+    }
 
     function getModoAuto() {
       const guardado = localStorage.getItem("dup_auto_modo");
@@ -475,11 +493,14 @@
     renderTicket();
 
     window.addEventListener("afterprint", () => {
-      if (!esAndroid && !esIOS) window.close();
+      // Solo autocierra en PC de escritorio real y si el diálogo duró más de 300 ms
+      if (!esMovil && tInicioPrint > 0 && (Date.now() - tInicioPrint) > 300) {
+        window.close();
+      }
     });
 
     if (getModoAuto() === "web") {
-      requestAnimationFrame(() => setTimeout(() => window.print(), 150));
+      requestAnimationFrame(() => setTimeout(() => imprimirNativo(), 150));
     }
   </script>
 </body>
