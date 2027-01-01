@@ -16,6 +16,7 @@
       padding: 12px;
     }
     .barra {
+      display: none;
       width: 100%;
       max-width: 360px;
       background: #111827;
@@ -23,11 +24,50 @@
       padding: 10px;
       border-radius: 10px;
       margin-bottom: 12px;
-      display: flex;
       flex-direction: column;
       gap: 8px;
       font-family: system-ui, -apple-system, sans-serif;
     }
+    .alerta-alterado {
+      display: none;
+      width: 100%;
+      max-width: 360px;
+      background: #fef2f2;
+      color: #7f1d1d;
+      border: 2px solid #dc2626;
+      border-radius: 12px;
+      padding: 20px 16px;
+      margin-top: 24px;
+      text-align: center;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 8px 24px rgba(220, 38, 38, 0.18);
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .alerta-alterado.visible { display: flex; }
+    .alerta-icono {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: #dc2626;
+      color: #fff;
+      font-size: 26px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+    }
+    .alerta-titulo {
+      font-size: 16px;
+      font-weight: 900;
+      letter-spacing: 0.4px;
+      color: #991b1b;
+      text-transform: uppercase;
+    }
+    .alerta-texto { font-size: 13.5px; line-height: 1.45; color: #7f1d1d; }
+    .alerta-nota { font-size: 11.5px; color: #991b1b; opacity: 0.85; }
     .barra-cliente {
       display: none;
       width: 80mm;
@@ -109,6 +149,7 @@
 
     /* Vista en pantalla: simulación real de rollo térmico POS 80 mm (área útil 72 mm) */
     .ticket {
+      display: none;
       width: 80mm;
       max-width: 100%;
       background: #fff;
@@ -117,6 +158,7 @@
       font-size: 12.5px;
       line-height: 1.35;
     }
+    .ticket.visible { display: block; }
     .centro { text-align: center; }
     .titulo { font-size: 16px; font-weight: 900; letter-spacing: 0.4px; }
     .subtitulo { font-size: 11px; }
@@ -213,6 +255,13 @@
     <button class="btn btn-print" onclick="descargarPDF()">Descargar PDF</button>
   </div>
 
+  <div class="alerta-alterado" id="alertaAlterado" role="alert">
+    <div class="alerta-icono">!</div>
+    <div class="alerta-titulo">COMPROBANTE NO VÁLIDO O ALTERADO</div>
+    <div class="alerta-texto">Este enlace ha sido modificado y carece de autenticidad.</div>
+    <div class="alerta-nota">Solicita un nuevo comprobante directamente en el punto de pago.</div>
+  </div>
+
   <div class="ticket" id="ticket"></div>
 
   <div class="modal-qr" id="modalQR" onclick="if (event.target === this) cerrarQR()">
@@ -269,9 +318,144 @@
       "District Urban S.A.S. NO se hace responsable por objetos dejados en el vehículo, ni por daños derivados de fuerza mayor o actos de terceros.";
     const AVISO_RECIBO = "¡Gracias por confiar en nuestro servicio!";
 
+    // ======= SEGURIDAD DE ENLACE CLIENTE (Base64URL + HMAC-SHA256 Offline) =======
+    const SECRET_KEY = "DUP_2027_S3CR3T_K3Y_901824558";
+    const CLAVES_TICKET = [
+      "modo","app","emp","nit","sede","dir","tel","id","placa","veh","ting","mod",
+      "fing","hing","fsal","hsal","tiempo","notif","total","abono","fpab","ame","amp",
+      "fp","me","mp","cambio","op","obs","arr","doc","marca","color","conv","fpago",
+      "fini","fprox","ffin","canon","vig","cliente"
+    ];
+
+    function bytesToBase64Url(bytes) {
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+    }
+
+    function base64UrlToBytes(b64u) {
+      if (!b64u || !/^[A-Za-z0-9_-]+$/.test(b64u)) {
+        throw new Error("Base64URL inválido");
+      }
+      const pad = "=".repeat((4 - (b64u.length % 4)) % 4);
+      const bin = atob(b64u.replace(/-/g, "+").replace(/_/g, "/") + pad);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+
+    function strToBase64Url(texto) {
+      return bytesToBase64Url(new TextEncoder().encode(texto));
+    }
+
+    function base64UrlToStr(b64u) {
+      return new TextDecoder("utf-8", { fatal: true }).decode(base64UrlToBytes(b64u));
+    }
+
+    // Respaldo puro RFC 2104 si se abre localmente por file:// donde crypto.subtle no está disponible
+    const SHA256_K = new Uint32Array([
+      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+    ]);
+
+    function sha256Fallback(bytes) {
+      const H = new Uint32Array([
+        0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+        0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19
+      ]);
+      const l = bytes.length;
+      const padLen = ((l + 9 + 63) >> 6) << 6;
+      const buf = new Uint8Array(padLen);
+      buf.set(bytes);
+      buf[l] = 0x80;
+      const bitHi = Math.floor(l / 0x20000000);
+      const bitLo = (l << 3) >>> 0;
+      const dv = new DataView(buf.buffer);
+      dv.setUint32(padLen - 8, bitHi, false);
+      dv.setUint32(padLen - 4, bitLo, false);
+
+      const W = new Uint32Array(64);
+      const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+
+      for (let off = 0; off < padLen; off += 64) {
+        for (let i = 0; i < 16; i++) W[i] = dv.getUint32(off + i * 4, false);
+        for (let i = 16; i < 64; i++) {
+          const s0 = rotr(W[i - 15], 7) ^ rotr(W[i - 15], 18) ^ (W[i - 15] >>> 3);
+          const s1 = rotr(W[i - 2], 17) ^ rotr(W[i - 2], 19) ^ (W[i - 2] >>> 10);
+          W[i] = (W[i - 16] + s0 + W[i - 7] + s1) >>> 0;
+        }
+        let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+        for (let i = 0; i < 64; i++) {
+          const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+          const ch = (e & f) ^ (~e & g);
+          const t1 = (h + S1 + ch + SHA256_K[i] + W[i]) >>> 0;
+          const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+          const maj = (a & b) ^ (a & c) ^ (b & c);
+          const t2 = (S0 + maj) >>> 0;
+          h = g; g = f; f = e; e = (d + t1) >>> 0;
+          d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+        }
+        H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0;
+        H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+        H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0;
+        H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+      }
+      const out = new Uint8Array(32);
+      const odv = new DataView(out.buffer);
+      for (let i = 0; i < 8; i++) odv.setUint32(i * 4, H[i], false);
+      return out;
+    }
+
+    function hmacSha256Fallback(keyBytes, msgBytes) {
+      let k = keyBytes.length > 64 ? sha256Fallback(keyBytes) : keyBytes;
+      const kPad = new Uint8Array(64);
+      kPad.set(k);
+      const iPad = new Uint8Array(64 + msgBytes.length);
+      const oPad = new Uint8Array(64 + 32);
+      for (let i = 0; i < 64; i++) {
+        iPad[i] = kPad[i] ^ 0x36;
+        oPad[i] = kPad[i] ^ 0x5c;
+      }
+      iPad.set(msgBytes, 64);
+      oPad.set(sha256Fallback(iPad), 64);
+      return sha256Fallback(oPad);
+    }
+
+    let cryptoKeyPromise = null;
+    async function firmarHmacBase64Url(payload) {
+      const enc = new TextEncoder();
+      const msgBytes = enc.encode(payload);
+      if (window.crypto && window.crypto.subtle) {
+        if (!cryptoKeyPromise) {
+          cryptoKeyPromise = window.crypto.subtle.importKey(
+            "raw",
+            enc.encode(SECRET_KEY),
+            { name: "HMAC", hash: "SHA-256" },
+            false,
+            ["sign"]
+          );
+        }
+        const key = await cryptoKeyPromise;
+        const sig = await window.crypto.subtle.sign("HMAC", key, msgBytes);
+        return bytesToBase64Url(new Uint8Array(sig));
+      }
+      return bytesToBase64Url(hmacSha256Fallback(enc.encode(SECRET_KEY), msgBytes));
+    }
+
+    function igualesTiempoConstante(a, b) {
+      if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+      let diff = 0;
+      for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+      return diff === 0;
+    }
+
     // ======= UTILIDADES =======
-    const q = new URLSearchParams(window.location.search);
-    const get = (k, def = "") => (q.get(k) || def).trim();
     const esc = (s) => String(s || "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
     const num = (v) => {
       const limpio = String(v || "0")
@@ -302,17 +486,18 @@
       return SEDES.tunal;
     }
 
-    function resolverSede() {
-      const base = detectarSede(get("app"));
-      const dinamico = q.has("sede") || q.has("dir") || q.has("emp");
-      const nitRaw = get("nit") || base.nit;
+    function resolverSede(params) {
+      const getP = (k, def = "") => (params.get(k) || def).trim();
+      const base = detectarSede(getP("app"));
+      const dinamico = params.has("sede") || params.has("dir") || params.has("emp");
+      const nitRaw = getP("nit") || base.nit;
       const nit = nitRaw && !/^nit\b/i.test(nitRaw) ? "NIT: " + nitRaw : nitRaw;
       return {
-        empresa: get("emp") || base.empresa,
+        empresa: getP("emp") || base.empresa,
         nit,
-        sede: get("sede") || base.sede,
-        dir: get("dir") || base.dir,
-        tel: dinamico ? get("tel") : (get("tel") || base.tel)
+        sede: getP("sede") || base.sede,
+        dir: getP("dir") || base.dir,
+        tel: dinamico ? getP("tel") : (getP("tel") || base.tel)
       };
     }
 
@@ -1008,6 +1193,7 @@
     }
 
     function descargarPDF() {
+      if (!data) return;
       const bytes = generarPDFBytes();
       const blob = new Blob([bytes], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
@@ -1031,6 +1217,7 @@
     }
 
     function compartirPDF() {
+      if (!data) return;
       const bytes = generarPDFBytes();
       const nombre = nombreArchivoPDF();
       const archivo = new File([bytes], nombre, { type: "application/pdf" });
@@ -1043,54 +1230,59 @@
     }
 
     // ======= DATOS DEL TICKET =======
-    const esCliente = get("cliente") === "1";
+    let esCliente = false;
+    let data = null;
 
-    const data = {
-      modo: get("modo", "ingreso").toLowerCase(),
-      sede: resolverSede(),
-      id: get("id", "00000000"),
-      placa: get("placa", "SIN-PLACA").toUpperCase(),
-      veh: get("veh"),
-      ting: get("ting"),
-      mod: get("mod"),
-      fing: get("fing"),
-      hing: get("hing"),
-      fsal: get("fsal"),
-      hsal: get("hsal"),
-      tiempo: get("tiempo"),
-      notif: get("notif"),
-      total: num(get("total")),
-      abono: num(get("abono")),
-      fpab: get("fpab"),
-      ame: num(get("ame")),
-      amp: num(get("amp")),
-      fp: get("fp"),
-      me: num(get("me")),
-      mp: num(get("mp")),
-      cambio: num(get("cambio")),
-      op: get("op"),
-      obs: get("obs"),
-      // Parámetros específicos de modo=mensualidad
-      arr: get("arr"),
-      doc: get("doc"),
-      marca: get("marca"),
-      color: get("color"),
-      conv: get("conv"),
-      fpago: get("fpago"),
-      fini: get("fini"),
-      fprox: get("fprox"),
-      ffin: get("ffin"),
-      canon: num(get("canon"))
-    };
+    function cargarDatos(params) {
+      const getP = (k, def = "") => (params.get(k) || def).trim();
+      esCliente = getP("cliente") === "1";
+      data = {
+        modo: getP("modo", "ingreso").toLowerCase(),
+        sede: resolverSede(params),
+        id: getP("id", "00000000"),
+        placa: getP("placa", "SIN-PLACA").toUpperCase(),
+        veh: getP("veh"),
+        ting: getP("ting"),
+        mod: getP("mod"),
+        fing: getP("fing"),
+        hing: getP("hing"),
+        fsal: getP("fsal"),
+        hsal: getP("hsal"),
+        tiempo: getP("tiempo"),
+        notif: getP("notif"),
+        total: num(getP("total")),
+        abono: num(getP("abono")),
+        fpab: getP("fpab"),
+        ame: num(getP("ame")),
+        amp: num(getP("amp")),
+        fp: getP("fp"),
+        me: num(getP("me")),
+        mp: num(getP("mp")),
+        cambio: num(getP("cambio")),
+        op: getP("op"),
+        obs: getP("obs"),
+        // Parámetros específicos de modo=mensualidad
+        arr: getP("arr"),
+        doc: getP("doc"),
+        marca: getP("marca"),
+        color: getP("color"),
+        conv: getP("conv"),
+        fpago: getP("fpago"),
+        fini: getP("fini"),
+        fprox: getP("fprox"),
+        ffin: getP("ffin"),
+        canon: num(getP("canon"))
+      };
+    }
 
-    function construirUrlCliente() {
-      const p = new URLSearchParams();
-      const setTxt = (k, v) => { if (v) p.set(k, v); };
-      const setNum = (k, v) => { if (v) p.set(k, String(v)); };
+    async function construirUrlCliente() {
+      const obj = {};
+      const setTxt = (k, v) => { if (v) obj[k] = v; };
+      const setNum = (k, v) => { if (v) obj[k] = String(v); };
 
       setTxt("modo", data.modo);
 
-      // Comprime los 5 campos de sede a ?app=<sede> si coinciden exactamente con la sede estándar
+      // Comprime los 5 campos de sede a app=<sede> si coinciden exactamente con la sede estándar
       let claveSede = "";
       for (const [k, s] of Object.entries(SEDES)) {
         if (
@@ -1105,7 +1297,7 @@
         }
       }
       if (claveSede) {
-        p.set("app", claveSede);
+        obj.app = claveSede;
       } else {
         setTxt("emp", data.sede.empresa);
         setTxt("nit", data.sede.nit);
@@ -1115,7 +1307,7 @@
       }
 
       setTxt("id", data.id);
-      if (data.placa && data.placa !== "SIN-PLACA") p.set("placa", data.placa);
+      if (data.placa && data.placa !== "SIN-PLACA") obj.placa = data.placa;
       setTxt("veh", data.veh);
       setTxt("ting", data.ting);
       setTxt("mod", data.mod);
@@ -1161,9 +1353,15 @@
 
       setTxt("op", data.op);
       setTxt("obs", data.obs);
-      p.set("cliente", "1");
+      // cliente=1 va empacado y firmado dentro de d para impedir su eliminación o alteración
+      obj.cliente = "1";
 
-      return window.location.origin + window.location.pathname + "?" + p.toString();
+      const d = strToBase64Url(JSON.stringify(obj));
+      const s = await firmarHmacBase64Url(d);
+      const base = (window.location.origin && window.location.origin !== "null"
+        ? window.location.origin + window.location.pathname
+        : window.location.href.split("?")[0]);
+      return `${base}?d=${d}&s=${s}`;
     }
 
     function fila(etiqueta, valor, claseExtra = "") {
@@ -1292,8 +1490,22 @@
 
     // ======= MODAL QR PARA CLIENTE =======
     let urlClienteCache = "";
+    let urlClientePromise = null;
+    let qrRenderizado = false;
 
-    function abrirQR() {
+    function obtenerUrlCliente() {
+      if (urlClienteCache) return Promise.resolve(urlClienteCache);
+      if (!urlClientePromise) {
+        urlClientePromise = construirUrlCliente().then((u) => {
+          urlClienteCache = u;
+          return u;
+        });
+      }
+      return urlClientePromise;
+    }
+
+    async function abrirQR() {
+      if (!data) return;
       const modal = document.getElementById("modalQR");
       const cont = document.getElementById("qrContenedor");
       const titulo = document.getElementById("modalTitulo");
@@ -1306,9 +1518,10 @@
       const idMostrar = (data.placa && data.placa !== "SIN-PLACA") ? data.placa : (data.veh || "COMPROBANTE");
       placaEl.textContent = idMostrar;
 
-      if (!urlClienteCache) {
-        urlClienteCache = construirUrlCliente();
-        cont.innerHTML = qrSVG(urlClienteCache) || "<p>No se pudo generar el QR.</p>";
+      if (!qrRenderizado) {
+        const urlFirmada = await obtenerUrlCliente();
+        cont.innerHTML = qrSVG(urlFirmada) || "<p>No se pudo generar el QR.</p>";
+        qrRenderizado = true;
       }
       if (navigator.share) btnComp.style.display = "block";
 
@@ -1319,9 +1532,9 @@
       document.getElementById("modalQR").classList.remove("abierto");
     }
 
-    function copiarEnlaceCliente() {
-      const url = urlClienteCache || construirUrlCliente();
+    async function copiarEnlaceCliente() {
       const estado = document.getElementById("modalEstado");
+      const url = urlClienteCache || await obtenerUrlCliente();
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(url).then(() => {
           estado.textContent = "¡Enlace copiado!";
@@ -1348,14 +1561,17 @@
     }
 
     function compartirEnlaceCliente() {
-      const url = urlClienteCache || construirUrlCliente();
-      if (!navigator.share) return;
+      if (!navigator.share || !data) return;
       const titulo = data.modo === "ingreso" ? "Tiquete de ingreso" : "Recibo de pago";
-      navigator.share({
-        title: `${titulo} - ${data.sede.sede}`,
-        text: `${titulo} (${data.placa}) - ${data.sede.sede}`,
-        url
-      }).catch(() => {});
+      const lanzar = (url) => {
+        navigator.share({
+          title: `${titulo} - ${data.sede.sede}`,
+          text: `${titulo} (${data.placa}) - ${data.sede.sede}`,
+          url
+        }).catch(() => {});
+      };
+      if (urlClienteCache) lanzar(urlClienteCache);
+      else obtenerUrlCliente().then(lanzar);
     }
 
     document.addEventListener("keydown", (e) => {
@@ -1429,22 +1645,89 @@
       actualizarUIAuto();
     }
 
-    // ======= ARRANQUE =======
-    renderTicket();
-
-    if (esCliente) {
+    // ======= ARRANQUE Y VERIFICACIÓN DE INTEGRIDAD =======
+    function mostrarAlertaAlterado() {
       document.getElementById("barraOperador").style.display = "none";
-      document.getElementById("barraCliente").style.display = "flex";
-    } else {
-      actualizarUIAuto();
-      if (puedeCompartirArchivoPDF()) {
-        document.getElementById("btnCompartirPDF").style.display = "block";
+      document.getElementById("barraCliente").style.display = "none";
+      const ticketEl = document.getElementById("ticket");
+      ticketEl.innerHTML = "";
+      ticketEl.classList.remove("visible");
+      document.getElementById("modalQR").classList.remove("abierto");
+      document.getElementById("alertaAlterado").classList.add("visible");
+    }
+
+    async function iniciar() {
+      const rawQ = new URLSearchParams(window.location.search);
+      const tieneD = rawQ.has("d");
+      const tieneS = rawQ.has("s");
+
+      if (tieneD || tieneS) {
+        const d = (rawQ.get("d") || "").trim();
+        const s = (rawQ.get("s") || "").trim();
+        if (!d || !s) {
+          mostrarAlertaAlterado();
+          return;
+        }
+        // Bloquea cualquier intento de inyectar parámetros del comprobante fuera del bloque firmado
+        for (let i = 0; i < CLAVES_TICKET.length; i++) {
+          if (rawQ.has(CLAVES_TICKET[i])) {
+            mostrarAlertaAlterado();
+            return;
+          }
+        }
+        try {
+          const firmaEsperada = await firmarHmacBase64Url(d);
+          if (!igualesTiempoConstante(firmaEsperada, s)) {
+            mostrarAlertaAlterado();
+            return;
+          }
+          const parsed = JSON.parse(base64UrlToStr(d));
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            mostrarAlertaAlterado();
+            return;
+          }
+          const paramsVerificados = new URLSearchParams();
+          for (const [k, v] of Object.entries(parsed)) {
+            if (v !== null && v !== undefined && v !== "") {
+              paramsVerificados.set(k, String(v));
+            }
+          }
+          cargarDatos(paramsVerificados);
+        } catch (e) {
+          mostrarAlertaAlterado();
+          return;
+        }
+      } else if (rawQ.has("cliente")) {
+        // Rechaza enlaces de cliente en texto plano sin firma criptográfica
+        mostrarAlertaAlterado();
+        return;
+      } else {
+        // Enlace directo del operador desde AppSheet (respuesta instantánea)
+        cargarDatos(rawQ);
       }
 
-      if (getModoAuto() === "on") {
-        requestAnimationFrame(() => setTimeout(() => imprimirNativo(), 150));
+      renderTicket();
+      document.getElementById("ticket").classList.add("visible");
+
+      if (esCliente) {
+        document.getElementById("barraOperador").style.display = "none";
+        document.getElementById("barraCliente").style.display = "flex";
+      } else {
+        document.getElementById("barraOperador").style.display = "flex";
+        actualizarUIAuto();
+        if (puedeCompartirArchivoPDF()) {
+          document.getElementById("btnCompartirPDF").style.display = "block";
+        }
+        // Precalcula y firma el enlace del cliente en segundo plano (~1 ms) para que QR/Compartir sean instantáneos
+        obtenerUrlCliente().catch(() => {});
+
+        if (getModoAuto() === "on") {
+          requestAnimationFrame(() => setTimeout(() => imprimirNativo(), 150));
+        }
       }
     }
+
+    iniciar();
   </script>
 </body>
 </html>
