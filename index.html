@@ -203,8 +203,8 @@
       <button class="btn btn-pdf" onclick="descargarPDF()">Descargar PDF (80 mm)</button>
       <button class="btn btn-share-pdf" id="btnCompartirPDF" style="display:none" onclick="compartirPDF()">Enviar PDF</button>
     </div>
-    <div class="barra-fila">
-      <button class="btn btn-auto" id="btnAuto" onclick="toggleAuto()">Auto-impresión: ON (80 mm)</button>
+    <div class="barra-fila" id="filaAuto">
+      <button class="btn btn-auto" id="btnAuto" onclick="toggleAuto()">Auto-impresión: OFF (Manual)</button>
     </div>
     <div class="info-so" id="infoSO"></div>
   </div>
@@ -1362,7 +1362,7 @@
       if (e.key === "Escape") cerrarQR();
     });
 
-    // ======= GESTIÓN MULTIPLATAFORMA (WINDOWS / ANDROID / iOS — INCLUYE MODO ESCRITORIO MÓVIL) =======
+    // ======= GESTIÓN MULTIPLATAFORMA (WINDOWS / ANDROID / iOS — SIN AUTO-CIERRE) =======
     const ua = navigator.userAgent;
     const tieneTouch = (navigator.maxTouchPoints || 0) > 0 || ("ontouchstart" in window);
     const punteroGrueso = Boolean(
@@ -1378,46 +1378,54 @@
     const esAndroid =
       /Android/i.test(ua) ||
       (!esIOS && !esWindows && (tieneTouch || punteroGrueso));
-    const esMovil = esAndroid || esIOS || punteroGrueso;
 
-    let tInicioPrint = 0;
+    const KEY_AUTO_IMPRESORA = "dup_auto_impresora_real";
 
     function imprimirNativo() {
-      tInicioPrint = Date.now();
       window.print();
     }
 
     function getModoAuto() {
-      const guardado = localStorage.getItem("dup_auto_modo");
-      if (guardado === "web" || guardado === "off") return guardado;
-      return esIOS ? "off" : "web"; // Safari iOS bloquea window.print() automático
+      if (esIOS) return "off"; // Safari iOS bloquea window.print() automático
+      return localStorage.getItem(KEY_AUTO_IMPRESORA) === "on" ? "on" : "off";
     }
 
     function actualizarUIAuto() {
       const modo = getModoAuto();
+      const filaAuto = document.getElementById("filaAuto");
       const btn = document.getElementById("btnAuto");
       const info = document.getElementById("infoSO");
 
-      if (modo === "web") {
-        btn.textContent = "Auto-impresión: ON (80 mm)";
+      if (esIOS) {
+        filaAuto.style.display = "none";
+        info.textContent = "iOS: Modo manual activo. Usa 'QR cliente', 'Descargar PDF' o 'Imprimir (80 mm)'.";
+        return;
+      }
+
+      const so = esAndroid ? "Android" : "PC (Windows)";
+      if (modo === "on") {
+        btn.textContent = "Auto-impresión: ON (Impresora 80 mm)";
         btn.classList.add("activo");
+        info.textContent = `${so}: Auto-impresión activa. La pestaña quedará abierta para reimprimir o mostrar QR.`;
       } else {
         btn.textContent = "Auto-impresión: OFF (Manual)";
         btn.classList.remove("activo");
-      }
-
-      if (esIOS) {
-        info.textContent = "iOS: Toca 'Imprimir (80 mm)' para enviar a AirPrint o impresora de red.";
-      } else if (esAndroid) {
-        info.textContent = "Android: Impresión nativa del sistema (80 mm) lista para usar.";
-      } else {
-        info.textContent = "PC (Windows): Papel POS 80 mm listo para impresión directa.";
+        info.textContent = `${so}: Modo manual. Activa Auto-impresión solo si tienes impresora 80 mm conectada.`;
       }
     }
 
     function toggleAuto() {
-      const siguiente = getModoAuto() === "web" ? "off" : "web";
-      localStorage.setItem("dup_auto_modo", siguiente);
+      if (esIOS) return;
+      if (getModoAuto() === "on") {
+        localStorage.setItem(KEY_AUTO_IMPRESORA, "off");
+      } else {
+        const confirmar = window.confirm(
+          "¿Este dispositivo tiene una impresora térmica 80 mm real conectada y configurada?\n\n" +
+          "Si confirmas, el diálogo de impresión se abrirá automáticamente solo en este equipo (la página no se cerrará sola)."
+        );
+        if (!confirmar) return;
+        localStorage.setItem(KEY_AUTO_IMPRESORA, "on");
+      }
       actualizarUIAuto();
     }
 
@@ -1433,14 +1441,7 @@
         document.getElementById("btnCompartirPDF").style.display = "block";
       }
 
-      window.addEventListener("afterprint", () => {
-        // Solo autocierra en PC de escritorio real y si el diálogo duró más de 300 ms
-        if (!esMovil && tInicioPrint > 0 && (Date.now() - tInicioPrint) > 300) {
-          window.close();
-        }
-      });
-
-      if (getModoAuto() === "web") {
+      if (getModoAuto() === "on") {
         requestAnimationFrame(() => setTimeout(() => imprimirNativo(), 150));
       }
     }
