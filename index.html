@@ -28,6 +28,13 @@
       gap: 8px;
       font-family: system-ui, -apple-system, sans-serif;
     }
+    .barra-cliente {
+      display: none;
+      width: 100%;
+      max-width: 360px;
+      margin-bottom: 12px;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
     .barra-fila { display: flex; gap: 6px; justify-content: space-between; }
     .btn {
       flex: 1;
@@ -39,9 +46,64 @@
       cursor: pointer;
     }
     .btn-print { background: #10b981; color: #fff; }
+    .btn-qr { background: #2563eb; color: #fff; }
     .btn-auto { background: #374151; color: #d1d5db; font-size: 12px; padding: 8px; }
     .btn-auto.activo { background: #059669; color: #fff; }
+    .btn-sec { background: #e5e7eb; color: #111827; }
+    .btn-cerrar { background: #111827; color: #fff; }
     .info-so { font-size: 11px; color: #9ca3af; text-align: center; }
+
+    /* Modal QR (solo pantalla, nunca se imprime) */
+    .modal-qr {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+      background: rgba(17, 24, 39, 0.78);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .modal-qr.abierto { display: flex; }
+    .modal-card {
+      width: 100%;
+      max-width: 340px;
+      background: #fff;
+      color: #111827;
+      border-radius: 14px;
+      padding: 18px 16px;
+      text-align: center;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .modal-titulo { font-size: 16px; font-weight: 800; }
+    .modal-placa {
+      display: inline-block;
+      margin: 0 auto;
+      padding: 3px 12px;
+      border-radius: 6px;
+      background: #f3f4f6;
+      border: 1.5px solid #111827;
+      font-family: 'Courier New', Courier, monospace;
+      font-size: 17px;
+      font-weight: 900;
+      letter-spacing: 1.5px;
+    }
+    .qr-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #fff;
+      padding: 6px;
+      border-radius: 10px;
+      border: 1px solid #e5e7eb;
+    }
+    .qr-wrap svg { width: 256px; height: 256px; max-width: 100%; height: auto; display: block; }
+    .modal-sub { font-size: 12px; color: #4b5563; line-height: 1.35; }
+    .modal-estado { font-size: 12px; font-weight: 700; color: #059669; min-height: 16px; }
 
     /* Vista en pantalla: simulación real de rollo térmico POS 80 mm (área útil 72 mm) */
     .ticket {
@@ -116,7 +178,7 @@
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
       }
-      .barra { display: none !important; }
+      .barra, .barra-cliente, .modal-qr { display: none !important; }
       .ticket {
         width: 72mm;
         max-width: 100%;
@@ -130,9 +192,10 @@
   </style>
 </head>
 <body>
-  <div class="barra">
+  <div class="barra" id="barraOperador">
     <div class="barra-fila">
       <button class="btn btn-print" onclick="imprimirNativo()">Imprimir (80 mm)</button>
+      <button class="btn btn-qr" onclick="abrirQR()">QR cliente</button>
     </div>
     <div class="barra-fila">
       <button class="btn btn-auto" id="btnAuto" onclick="toggleAuto()">Auto-impresión: ON (80 mm)</button>
@@ -140,7 +203,26 @@
     <div class="info-so" id="infoSO"></div>
   </div>
 
+  <div class="barra-cliente" id="barraCliente">
+    <button class="btn btn-print" onclick="imprimirNativo()">Guardar / Imprimir copia (PDF)</button>
+  </div>
+
   <div class="ticket" id="ticket"></div>
+
+  <div class="modal-qr" id="modalQR" onclick="if (event.target === this) cerrarQR()">
+    <div class="modal-card">
+      <div class="modal-titulo" id="modalTitulo">Comprobante digital</div>
+      <div class="modal-placa" id="modalPlaca"></div>
+      <div class="qr-wrap" id="qrContenedor"></div>
+      <div class="modal-sub">Pídele al cliente que escanee este código con la cámara de su celular.</div>
+      <div class="modal-estado" id="modalEstado"></div>
+      <div class="barra-fila">
+        <button class="btn btn-sec" onclick="copiarEnlaceCliente()">Copiar enlace</button>
+        <button class="btn btn-qr" id="btnCompartir" style="display:none" onclick="compartirEnlaceCliente()">Compartir</button>
+      </div>
+      <button class="btn btn-cerrar" onclick="cerrarQR()">Cerrar</button>
+    </div>
+  </div>
 
   <script>
     // ======= CONFIGURACIÓN DE SEDES (Respaldo automático si la app no envía parámetros) =======
@@ -276,7 +358,301 @@
       return `<svg width="${renderW}" height="54" viewBox="0 0 ${totalW} 54" preserveAspectRatio="none" shape-rendering="crispEdges">${rects}</svg>`;
     }
 
+    // ======= GENERADOR QR ISO/IEC 18004 EN SVG PURO (Offline, Nivel L, Versiones 1-40) =======
+    const QR_L = [
+      null,
+      [7,1,19,0,0],[10,1,34,0,0],[15,1,55,0,0],[20,1,80,0,0],[26,1,108,0,0],
+      [18,2,68,0,0],[20,2,78,0,0],[24,2,97,0,0],[30,2,116,0,0],[18,2,68,2,69],
+      [20,4,81,0,0],[24,2,92,2,93],[26,4,107,0,0],[30,3,115,1,116],[22,5,87,1,88],
+      [24,5,98,1,99],[28,1,107,5,108],[30,5,120,1,121],[28,3,113,4,114],[28,3,107,5,108],
+      [28,4,116,4,117],[28,2,111,7,112],[30,4,121,5,122],[30,6,117,4,118],[26,8,106,4,107],
+      [28,10,114,2,115],[30,8,122,4,123],[30,3,117,10,118],[30,7,116,7,117],[30,5,115,10,116],
+      [30,13,115,3,116],[30,17,115,0,0],[30,17,115,1,116],[30,13,115,6,116],[30,12,121,7,122],
+      [30,6,121,14,122],[30,17,122,4,123],[30,4,122,18,123],[30,20,117,4,118],[30,19,118,6,119]
+    ];
+    const GF_EXP = new Uint8Array(512);
+    const GF_LOG = new Uint8Array(256);
+    {
+      let x = 1;
+      for (let i = 0; i < 255; i++) {
+        GF_EXP[i] = x;
+        GF_LOG[x] = i;
+        x <<= 1;
+        if (x & 0x100) x ^= 0x11D;
+      }
+      for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+    }
+    const gfMul = (a, b) => (a === 0 || b === 0) ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]];
+
+    function rsRemainder(datos, deg) {
+      let poly = [1];
+      for (let i = 0; i < deg; i++) {
+        const nxt = new Array(poly.length + 1).fill(0);
+        const a = GF_EXP[i];
+        for (let j = 0; j < poly.length; j++) {
+          nxt[j] ^= poly[j];
+          nxt[j + 1] ^= gfMul(poly[j], a);
+        }
+        poly = nxt;
+      }
+      const gen = poly.slice(1);
+      const rem = new Array(deg).fill(0);
+      for (let k = 0; k < datos.length; k++) {
+        const f = datos[k] ^ rem[0];
+        rem.shift();
+        rem.push(0);
+        if (f) {
+          for (let i = 0; i < deg; i++) rem[i] ^= gfMul(gen[i], f);
+        }
+      }
+      return rem;
+    }
+
+    function getAlignPositions(ver) {
+      if (ver === 1) return [];
+      const n = Math.floor(ver / 7) + 2;
+      const size = ver * 4 + 17;
+      const step = ver === 32 ? 26 : Math.floor((ver * 4 + n * 2 + 1) / (n * 2 - 2)) * 2;
+      const res = [6];
+      let p = size - 7;
+      while (res.length < n) {
+        res.splice(1, 0, p);
+        p -= step;
+      }
+      return res;
+    }
+
+    function qrSVG(texto) {
+      const utf8 = new TextEncoder().encode(texto);
+      const nbytes = utf8.length;
+      let ver = 0;
+      for (let v = 1; v <= 40; v++) {
+        const [, b1, d1, b2, d2] = QR_L[v];
+        const capBits = (b1 * d1 + b2 * d2) * 8;
+        const ccBits = v <= 9 ? 8 : 16;
+        if (4 + ccBits + nbytes * 8 <= capBits) { ver = v; break; }
+      }
+      if (!ver) return "";
+
+      const [ecLen, b1, d1, b2, d2] = QR_L[ver];
+      const totalDataCw = b1 * d1 + b2 * d2;
+      const ccBits = ver <= 9 ? 8 : 16;
+
+      const bits = [];
+      const pushBits = (val, len) => {
+        for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1);
+      };
+      pushBits(4, 4);
+      pushBits(nbytes, ccBits);
+      for (let i = 0; i < nbytes; i++) pushBits(utf8[i], 8);
+      pushBits(0, Math.min(4, totalDataCw * 8 - bits.length));
+      while (bits.length % 8 !== 0) bits.push(0);
+
+      const dataCw = [];
+      for (let i = 0; i < bits.length; i += 8) {
+        let byte = 0;
+        for (let j = 0; j < 8; j++) byte = (byte << 1) | bits[i + j];
+        dataCw.push(byte);
+      }
+      for (let pi = 0; dataCw.length < totalDataCw; pi ^= 1) {
+        dataCw.push(pi === 0 ? 0xEC : 0x11);
+      }
+
+      const bData = [], bEc = [];
+      let idx = 0;
+      for (let k = 0; k < b1; k++) {
+        const blk = dataCw.slice(idx, idx + d1); idx += d1;
+        bData.push(blk); bEc.push(rsRemainder(blk, ecLen));
+      }
+      for (let k = 0; k < b2; k++) {
+        const blk = dataCw.slice(idx, idx + d2); idx += d2;
+        bData.push(blk); bEc.push(rsRemainder(blk, ecLen));
+      }
+
+      const allCw = [];
+      const maxD = Math.max(d1, d2);
+      for (let i = 0; i < maxD; i++) {
+        for (let k = 0; k < bData.length; k++) {
+          if (i < bData[k].length) allCw.push(bData[k][i]);
+        }
+      }
+      for (let i = 0; i < ecLen; i++) {
+        for (let k = 0; k < bEc.length; k++) allCw.push(bEc[k][i]);
+      }
+
+      const size = ver * 4 + 17;
+      const mod = Array.from({ length: size }, () => new Uint8Array(size));
+      const fn = Array.from({ length: size }, () => new Uint8Array(size));
+      const sf = (r, c, v) => { mod[r][c] = v ? 1 : 0; fn[r][c] = 1; };
+
+      for (let i = 0; i < size; i++) {
+        sf(6, i, i % 2 === 0);
+        sf(i, 6, i % 2 === 0);
+      }
+      const drawFinder = (r, c) => {
+        for (let dr = -4; dr <= 4; dr++) {
+          for (let dc = -4; dc <= 4; dc++) {
+            const rr = r + dr, cc = c + dc;
+            if (rr >= 0 && rr < size && cc >= 0 && cc < size) {
+              const dist = Math.max(Math.abs(dr), Math.abs(dc));
+              sf(rr, cc, dist !== 2 && dist !== 4);
+            }
+          }
+        }
+      };
+      drawFinder(3, 3);
+      drawFinder(3, size - 4);
+      drawFinder(size - 4, 3);
+
+      const align = getAlignPositions(ver);
+      for (let i = 0; i < align.length; i++) {
+        for (let j = 0; j < align.length; j++) {
+          if ((i === 0 && j === 0) || (i === 0 && j === align.length - 1) || (i === align.length - 1 && j === 0)) continue;
+          for (let dr = -2; dr <= 2; dr++) {
+            for (let dc = -2; dc <= 2; dc++) {
+              sf(align[i] + dr, align[j] + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+            }
+          }
+        }
+      }
+
+      const drawFormat = (mask) => {
+        const d = (1 << 3) | mask;
+        let rem = d;
+        for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >> 9) * 0x537);
+        const fb = ((d << 10) | rem) ^ 0x5412;
+        for (let i = 0; i < 6; i++) sf(8, i, (fb >> (14 - i)) & 1);
+        sf(8, 7, (fb >> 8) & 1);
+        sf(8, 8, (fb >> 7) & 1);
+        sf(7, 8, (fb >> 6) & 1);
+        for (let i = 0; i < 6; i++) sf(5 - i, 8, (fb >> (5 - i)) & 1);
+        for (let i = 0; i < 8; i++) sf(8, size - 1 - i, (fb >> i) & 1);
+        for (let i = 8; i < 15; i++) sf(size - 15 + i, 8, (fb >> i) & 1);
+        sf(size - 8, 8, 1);
+      };
+      drawFormat(0);
+
+      if (ver >= 7) {
+        let rem = ver;
+        for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >> 11) * 0x1F25);
+        const vb = (ver << 12) | rem;
+        for (let i = 0; i < 18; i++) {
+          const b = (vb >> i) & 1;
+          const a = size - 11 + (i % 3);
+          const k = Math.floor(i / 3);
+          sf(a, k, b);
+          sf(k, a, b);
+        }
+      }
+
+      let bi = 0;
+      const totalBits = allCw.length * 8;
+      let up = true;
+      for (let c = size - 1; c >= 1; c -= 2) {
+        if (c === 6) c--;
+        for (let st = 0; st < size; st++) {
+          const r = up ? size - 1 - st : st;
+          for (let dc = 0; dc >= -1; dc--) {
+            const cc = c + dc;
+            if (!fn[r][cc]) {
+              mod[r][cc] = bi < totalBits ? ((allCw[bi >> 3] >> (7 - (bi & 7))) & 1) : 0;
+              bi++;
+            }
+          }
+        }
+        up = !up;
+      }
+
+      const maskCond = (m, r, c) => {
+        switch (m) {
+          case 0: return (r + c) % 2 === 0;
+          case 1: return r % 2 === 0;
+          case 2: return c % 3 === 0;
+          case 3: return (r + c) % 3 === 0;
+          case 4: return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+          case 5: return ((r * c) % 2 + (r * c) % 3) === 0;
+          case 6: return (((r * c) % 2 + (r * c) % 3) % 2) === 0;
+          default: return (((r + c) % 2 + (r * c) % 3) % 2) === 0;
+        }
+      };
+      const applyMask = (m) => {
+        for (let r = 0; r < size; r++) {
+          for (let c = 0; c < size; c++) {
+            if (!fn[r][c] && maskCond(m, r, c)) mod[r][c] ^= 1;
+          }
+        }
+      };
+      const matchPat = (arr) => {
+        const s = arr.join("");
+        return s === "10111010000" || s === "00001011101";
+      };
+      const calcPenalty = () => {
+        let pen = 0, dark = 0;
+        for (let r = 0; r < size; r++) {
+          let rc = mod[r][0], rl = 1;
+          dark += rc;
+          for (let c = 1; c < size; c++) {
+            dark += mod[r][c];
+            if (mod[r][c] === rc) {
+              rl++;
+              if (rl === 5) pen += 3;
+              else if (rl > 5) pen += 1;
+            } else { rc = mod[r][c]; rl = 1; }
+          }
+          for (let c = 0; c <= size - 11; c++) {
+            if (matchPat(mod[r].subarray(c, c + 11))) pen += 40;
+          }
+        }
+        const colBuf = new Uint8Array(11);
+        for (let c = 0; c < size; c++) {
+          let rc = mod[0][c], rl = 1;
+          for (let r = 1; r < size; r++) {
+            if (mod[r][c] === rc) {
+              rl++;
+              if (rl === 5) pen += 3;
+              else if (rl > 5) pen += 1;
+            } else { rc = mod[r][c]; rl = 1; }
+          }
+          for (let r = 0; r <= size - 11; r++) {
+            for (let k = 0; k < 11; k++) colBuf[k] = mod[r + k][c];
+            if (matchPat(colBuf)) pen += 40;
+          }
+        }
+        for (let r = 0; r < size - 1; r++) {
+          for (let c = 0; c < size - 1; c++) {
+            const v = mod[r][c];
+            if (v === mod[r][c + 1] && v === mod[r + 1][c] && v === mod[r + 1][c + 1]) pen += 3;
+          }
+        }
+        pen += Math.floor(Math.abs(dark * 20 - size * size * 10) / (size * size)) * 10;
+        return pen;
+      };
+
+      let bestMask = 0, bestPen = 1e9;
+      for (let m = 0; m < 8; m++) {
+        applyMask(m);
+        drawFormat(m);
+        const p = calcPenalty();
+        if (p < bestPen) { bestPen = p; bestMask = m; }
+        applyMask(m);
+      }
+      applyMask(bestMask);
+      drawFormat(bestMask);
+
+      const quiet = 4;
+      const total = size + quiet * 2;
+      let path = "";
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (mod[r][c]) path += `M${c + quiet},${r + quiet}h1v1h-1z`;
+        }
+      }
+      return `<svg viewBox="0 0 ${total} ${total}" width="256" height="256" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
+    }
+
     // ======= DATOS DEL TICKET =======
+    const esCliente = get("cliente") === "1";
+
     const data = {
       modo: get("modo", "ingreso").toLowerCase(),
       sede: resolverSede(),
@@ -314,6 +690,89 @@
       ffin: get("ffin"),
       canon: num(get("canon"))
     };
+
+    function construirUrlCliente() {
+      const p = new URLSearchParams();
+      const setTxt = (k, v) => { if (v) p.set(k, v); };
+      const setNum = (k, v) => { if (v) p.set(k, String(v)); };
+
+      setTxt("modo", data.modo);
+
+      // Comprime los 5 campos de sede a ?app=<sede> si coinciden exactamente con la sede estándar
+      let claveSede = "";
+      for (const [k, s] of Object.entries(SEDES)) {
+        if (
+          data.sede.empresa === s.empresa &&
+          data.sede.nit === s.nit &&
+          data.sede.sede === s.sede &&
+          data.sede.dir === s.dir &&
+          ascii(data.sede.tel) === ascii(s.tel)
+        ) {
+          claveSede = k;
+          break;
+        }
+      }
+      if (claveSede) {
+        p.set("app", claveSede);
+      } else {
+        setTxt("emp", data.sede.empresa);
+        setTxt("nit", data.sede.nit);
+        setTxt("sede", data.sede.sede);
+        setTxt("dir", data.sede.dir);
+        setTxt("tel", data.sede.tel);
+      }
+
+      setTxt("id", data.id);
+      if (data.placa && data.placa !== "SIN-PLACA") p.set("placa", data.placa);
+      setTxt("veh", data.veh);
+      setTxt("ting", data.ting);
+      setTxt("mod", data.mod);
+
+      if (data.modo === "mensualidad") {
+        setTxt("arr", data.arr);
+        setTxt("doc", data.doc);
+        setTxt("marca", data.marca);
+        setTxt("color", data.color);
+        setTxt("conv", data.conv);
+        setTxt("fpago", data.fpago);
+        setTxt("fini", data.fini);
+        setTxt("fprox", data.fprox);
+        setTxt("ffin", data.ffin);
+        setNum("total", data.total);
+        setNum("canon", data.canon);
+        setTxt("fp", data.fp);
+      } else {
+        setTxt("fing", data.fing);
+        setTxt("hing", data.hing);
+        if (data.modo === "recibo") {
+          setTxt("fsal", data.fsal);
+          setTxt("hsal", data.hsal);
+          setTxt("tiempo", data.tiempo);
+          setTxt("notif", data.notif);
+          setNum("total", data.total);
+          setTxt("fp", data.fp);
+          if (data.fp.toLowerCase() === "mixto") {
+            setNum("me", data.me);
+            setNum("mp", data.mp);
+          }
+          setNum("cambio", data.cambio);
+        }
+        if (data.abono > 0) {
+          setNum("abono", data.abono);
+          setTxt("fpab", data.fpab);
+          if (data.fpab.toLowerCase() === "mixto") {
+            setNum("ame", data.ame);
+            setNum("amp", data.amp);
+          }
+        }
+      }
+
+      setTxt("op", data.op);
+      setTxt("obs", data.obs);
+      p.set("cliente", "1");
+
+      return window.location.origin + window.location.pathname + "?" + p.toString();
+    }
 
     function fila(etiqueta, valor, claseExtra = "") {
       if (!valor) return "";
@@ -439,6 +898,78 @@
       document.getElementById("ticket").innerHTML = html;
     }
 
+    // ======= MODAL QR PARA CLIENTE =======
+    let urlClienteCache = "";
+
+    function abrirQR() {
+      const modal = document.getElementById("modalQR");
+      const cont = document.getElementById("qrContenedor");
+      const titulo = document.getElementById("modalTitulo");
+      const placaEl = document.getElementById("modalPlaca");
+      const estado = document.getElementById("modalEstado");
+      const btnComp = document.getElementById("btnCompartir");
+
+      estado.textContent = "";
+      titulo.textContent = data.modo === "ingreso" ? "Tiquete digital para el cliente" : "Recibo digital para el cliente";
+      const idMostrar = (data.placa && data.placa !== "SIN-PLACA") ? data.placa : (data.veh || "COMPROBANTE");
+      placaEl.textContent = idMostrar;
+
+      if (!urlClienteCache) {
+        urlClienteCache = construirUrlCliente();
+        cont.innerHTML = qrSVG(urlClienteCache) || "<p>No se pudo generar el QR.</p>";
+      }
+      if (navigator.share) btnComp.style.display = "block";
+
+      modal.classList.add("abierto");
+    }
+
+    function cerrarQR() {
+      document.getElementById("modalQR").classList.remove("abierto");
+    }
+
+    function copiarEnlaceCliente() {
+      const url = urlClienteCache || construirUrlCliente();
+      const estado = document.getElementById("modalEstado");
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(() => {
+          estado.textContent = "¡Enlace copiado!";
+        }).catch(() => copiarFallback(url, estado));
+      } else {
+        copiarFallback(url, estado);
+      }
+    }
+
+    function copiarFallback(texto, estado) {
+      const ta = document.createElement("textarea");
+      ta.value = texto;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        estado.textContent = "¡Enlace copiado!";
+      } catch (e) {
+        estado.textContent = "No se pudo copiar automáticamente.";
+      }
+      document.body.removeChild(ta);
+    }
+
+    function compartirEnlaceCliente() {
+      const url = urlClienteCache || construirUrlCliente();
+      if (!navigator.share) return;
+      const titulo = data.modo === "ingreso" ? "Tiquete de ingreso" : "Recibo de pago";
+      navigator.share({
+        title: `${titulo} - ${data.sede.sede}`,
+        text: `${titulo} (${data.placa}) - ${data.sede.sede}`,
+        url
+      }).catch(() => {});
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") cerrarQR();
+    });
+
     // ======= GESTIÓN MULTIPLATAFORMA (WINDOWS / ANDROID / iOS — INCLUYE MODO ESCRITORIO MÓVIL) =======
     const ua = navigator.userAgent;
     const tieneTouch = (navigator.maxTouchPoints || 0) > 0 || ("ontouchstart" in window);
@@ -499,18 +1030,24 @@
     }
 
     // ======= ARRANQUE =======
-    actualizarUIAuto();
     renderTicket();
 
-    window.addEventListener("afterprint", () => {
-      // Solo autocierra en PC de escritorio real y si el diálogo duró más de 300 ms
-      if (!esMovil && tInicioPrint > 0 && (Date.now() - tInicioPrint) > 300) {
-        window.close();
-      }
-    });
+    if (esCliente) {
+      document.getElementById("barraOperador").style.display = "none";
+      document.getElementById("barraCliente").style.display = "flex";
+    } else {
+      actualizarUIAuto();
 
-    if (getModoAuto() === "web") {
-      requestAnimationFrame(() => setTimeout(() => imprimirNativo(), 150));
+      window.addEventListener("afterprint", () => {
+        // Solo autocierra en PC de escritorio real y si el diálogo duró más de 300 ms
+        if (!esMovil && tInicioPrint > 0 && (Date.now() - tInicioPrint) > 300) {
+          window.close();
+        }
+      });
+
+      if (getModoAuto() === "web") {
+        requestAnimationFrame(() => setTimeout(() => imprimirNativo(), 150));
+      }
     }
   </script>
 </body>
