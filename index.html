@@ -32,6 +32,7 @@
       display: none;
       width: 100%;
       max-width: 360px;
+      gap: 6px;
       margin-bottom: 12px;
       font-family: system-ui, -apple-system, sans-serif;
     }
@@ -47,10 +48,13 @@
     }
     .btn-print { background: #10b981; color: #fff; }
     .btn-qr { background: #2563eb; color: #fff; }
+    .btn-pdf { background: #dc2626; color: #fff; }
+    .btn-share-pdf { background: #4f46e5; color: #fff; }
     .btn-auto { background: #374151; color: #d1d5db; font-size: 12px; padding: 8px; }
     .btn-auto.activo { background: #059669; color: #fff; }
     .btn-sec { background: #e5e7eb; color: #111827; }
     .btn-cerrar { background: #111827; color: #fff; }
+    .btn-impr-cli { flex: 0.45; background: #374151; color: #fff; }
     .info-so { font-size: 11px; color: #9ca3af; text-align: center; }
 
     /* Modal QR (solo pantalla, nunca se imprime) */
@@ -101,7 +105,7 @@
       border-radius: 10px;
       border: 1px solid #e5e7eb;
     }
-    .qr-wrap svg { width: 256px; height: 256px; max-width: 100%; height: auto; display: block; }
+    .qr-wrap svg { width: 256px; max-width: 100%; height: auto; display: block; }
     .modal-sub { font-size: 12px; color: #4b5563; line-height: 1.35; }
     .modal-estado { font-size: 12px; font-weight: 700; color: #059669; min-height: 16px; }
 
@@ -198,13 +202,18 @@
       <button class="btn btn-qr" onclick="abrirQR()">QR cliente</button>
     </div>
     <div class="barra-fila">
+      <button class="btn btn-pdf" onclick="descargarPDF()">Descargar PDF (80 mm)</button>
+      <button class="btn btn-share-pdf" id="btnCompartirPDF" style="display:none" onclick="compartirPDF()">Enviar PDF</button>
+    </div>
+    <div class="barra-fila">
       <button class="btn btn-auto" id="btnAuto" onclick="toggleAuto()">Auto-impresión: ON (80 mm)</button>
     </div>
     <div class="info-so" id="infoSO"></div>
   </div>
 
   <div class="barra-cliente" id="barraCliente">
-    <button class="btn btn-print" onclick="imprimirNativo()">Guardar / Imprimir copia (PDF)</button>
+    <button class="btn btn-print" onclick="descargarPDF()">Descargar PDF (80 mm)</button>
+    <button class="btn btn-impr-cli" onclick="imprimirNativo()">Imprimir</button>
   </div>
 
   <div class="ticket" id="ticket"></div>
@@ -650,6 +659,392 @@
       return `<svg viewBox="0 0 ${total} ${total}" width="256" height="256" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
     }
 
+    // ======= GENERADOR PDF VECTORIAL EXACTO 80 MM (PDF 1.4, Offline, WinAnsiEncoding) =======
+    const WIN_EXTRA = {
+      0x2013: 0x96, 0x2014: 0x97, 0x2022: 0x95, 0x20AC: 0x80,
+      0x2018: 0x91, 0x2019: 0x92, 0x201C: 0x93, 0x201D: 0x94
+    };
+
+    function pdfClean(s) {
+      let out = "";
+      const str = String(s || "").replace(/\u00A0/g, " ");
+      for (let i = 0; i < str.length; i++) {
+        const cp = str.charCodeAt(i);
+        if ((cp >= 0x20 && cp <= 0x7E) || (cp >= 0xA0 && cp <= 0xFF) || WIN_EXTRA[cp]) {
+          out += str[i];
+        }
+      }
+      return out.replace(/\s+/g, " ").trim();
+    }
+
+    function pdfEsc(s) {
+      let out = "";
+      const str = String(s || "");
+      for (let i = 0; i < str.length; i++) {
+        const cp = str.charCodeAt(i);
+        let b = 0;
+        if (WIN_EXTRA[cp]) b = WIN_EXTRA[cp];
+        else if ((cp >= 0x20 && cp <= 0x7E) || (cp >= 0xA0 && cp <= 0xFF)) b = cp;
+        else continue;
+        if (b === 0x28 || b === 0x29 || b === 0x5C) out += "\\" + String.fromCharCode(b);
+        else if (b >= 0x80) out += "\\" + b.toString(8).padStart(3, "0");
+        else out += String.fromCharCode(b);
+      }
+      return out;
+    }
+
+    function wrapMono(texto, maxChars) {
+      const lim = Math.max(4, Math.floor(maxChars));
+      const palabras = texto.split(" ");
+      const lineas = [];
+      let actual = "";
+      for (let i = 0; i < palabras.length; i++) {
+        let w = palabras[i];
+        if (!w) continue;
+        if (!actual) {
+          while (w.length > lim) { lineas.push(w.slice(0, lim)); w = w.slice(lim); }
+          actual = w;
+        } else if (actual.length + 1 + w.length <= lim) {
+          actual += " " + w;
+        } else {
+          lineas.push(actual);
+          while (w.length > lim) { lineas.push(w.slice(0, lim)); w = w.slice(lim); }
+          actual = w;
+        }
+      }
+      if (actual) lineas.push(actual);
+      return lineas.length ? lineas : [""];
+    }
+
+    function generarPDFBytes() {
+      const W = 226.77;   // 80 mm exactos en puntos PDF (1 mm = 72/25.4 pt)
+      const M = 11.34;    // 4 mm de margen lateral
+      const CW = W - 2 * M; // 204.09 pt (72 mm útiles)
+      const ops = [];
+      let y = 11.0;
+
+      const charW = (fs) => fs * 0.6; // Ancho exacto garantizado en Courier / Courier-Bold
+      const textAt = (x, topY, txt, font = "F1", fs = 9.0) => {
+        ops.push({ k: "text", x, baseY: topY + fs * 0.78, font, fs, txt });
+      };
+
+      const centerLines = (txt, font = "F1", fs = 8.5, lh = null, gapAfter = 0) => {
+        const clean = pdfClean(txt);
+        if (!clean) return;
+        const step = lh || fs * 1.32;
+        const maxC = Math.floor(CW / charW(fs));
+        const lines = wrapMono(clean, maxC);
+        for (let i = 0; i < lines.length; i++) {
+          const lw = lines[i].length * charW(fs);
+          textAt(M + (CW - lw) / 2, y, lines[i], font, fs);
+          y += step;
+        }
+        y += gapAfter;
+      };
+
+      const dashedLine = (lw = 0.75, padTop = 3.5, padBot = 4.5) => {
+        y += padTop;
+        ops.push({ k: "dash", x1: M, ty: y, x2: M + CW, lw });
+        y += padBot;
+      };
+
+      const solidLine = (lw = 1.1, padTop = 3.0, padBot = 3.5) => {
+        y += padTop;
+        ops.push({ k: "solid", x1: M, ty: y, x2: M + CW, lw });
+        y += padBot;
+      };
+
+      const kvRow = (label, value, wrapLabel = false, fs = 8.8) => {
+        const valC = pdfClean(value);
+        if (!valC) return;
+        const labC = pdfClean(label);
+        const cw = charW(fs);
+        const lh = fs * 1.35;
+        const gapPt = 6.0;
+        const labW = labC.length * cw;
+        const valW = valC.length * cw;
+
+        if (labW + gapPt + valW <= CW + 0.5) {
+          textAt(M, y, labC, "F1", fs);
+          textAt(M + CW - valW, y, valC, "F2", fs);
+          y += lh;
+        } else if (wrapLabel) {
+          const availC = Math.max(8, Math.floor((CW - valW - gapPt) / cw));
+          const llines = wrapMono(labC, availC);
+          const midY = y + ((llines.length - 1) * lh) / 2;
+          for (let i = 0; i < llines.length; i++) {
+            textAt(M, y, llines[i], "F1", fs);
+            y += lh;
+          }
+          textAt(M + CW - valW, midY, valC, "F2", fs);
+        } else {
+          const availC = Math.max(8, Math.floor((CW - labW - gapPt) / cw));
+          const vlines = wrapMono(valC, availC);
+          textAt(M, y, labC, "F1", fs);
+          for (let i = 0; i < vlines.length; i++) {
+            textAt(M + CW - vlines[i].length * cw, y, vlines[i], "F2", fs);
+            y += lh;
+          }
+        }
+      };
+
+      const obsBlock = (prefix, value, hasFlag = false) => {
+        const valC = pdfClean(value);
+        if (!valC) return;
+        const fs = 8.2;
+        const cw = charW(fs);
+        const lh = fs * 1.35;
+        y += 1.5;
+        const prefC = pdfClean(prefix);
+        const full = hasFlag ? `${prefC} @@ ${valC}` : `${prefC} ${valC}`;
+        const lines = wrapMono(full, Math.floor(CW / cw));
+        for (let i = 0; i < lines.length; i++) {
+          const ln = lines[i];
+          if (i === 0 && ln.startsWith(prefC)) {
+            textAt(M, y, prefC, "F2", fs);
+            if (hasFlag && ln.startsWith(prefC + " @@ ")) {
+              const fx = M + (prefC.length + 1.1) * cw;
+              ops.push({ k: "flag", fx, baseY: y + fs * 0.78 });
+              textAt(M + (prefC.length + 4) * cw, y, ln.slice(prefC.length + 4), "F1", fs);
+            } else {
+              textAt(M + prefC.length * cw, y, ln.slice(prefC.length), "F1", fs);
+            }
+          } else {
+            textAt(M, y, ln, "F1", fs);
+          }
+          y += lh;
+        }
+      };
+
+      const drawHeader = (badgeTxt, identificador) => {
+        const s = data.sede;
+        centerLines(s.empresa, "F2", 11.5, 14.5);
+        centerLines(s.nit, "F1", 8.0, 10.5);
+        centerLines(s.sede, "F2", 8.5, 11.0);
+        centerLines(s.dir, "F1", 8.0, 10.5);
+        if (s.tel) centerLines("Tel: " + s.tel, "F1", 8.0, 10.5);
+        dashedLine(1.0, 3.5, 4.0);
+        centerLines(badgeTxt.toUpperCase(), "F2", 9.8, 12.0);
+        dashedLine(1.0, 2.0, 5.0);
+
+        const idM = pdfClean((identificador || "SIN-PLACA").toUpperCase());
+        const padX = 6.0;
+        const fsP = Math.max(11.0, Math.min(18.0, (CW - 2 * padX) / (Math.max(1, idM.length) * 0.6)));
+        const boxH = fsP + 10.0;
+        ops.push({ k: "rect", x: M, ty: y, rw: CW, rh: boxH, lw: 1.4 });
+        const pw = idM.length * charW(fsP);
+        textAt(M + (CW - pw) / 2, y + (boxH - fsP) / 2 - 0.5, idM, "F2", fsP);
+        y += boxH + 6.5;
+      };
+
+      const drawTotalRow = (label, valTxt) => {
+        solidLine(1.1, 3.5, 4.0);
+        const fs = 11.0;
+        const lc = pdfClean(label);
+        const vc = pdfClean(valTxt);
+        textAt(M, y, lc, "F2", fs);
+        textAt(M + CW - vc.length * charW(fs), y, vc, "F2", fs);
+        y += fs * 1.25;
+        solidLine(1.1, 2.5, 4.5);
+      };
+
+      const drawBarcode = (texto) => {
+        const codes = buildCode128Codes(texto);
+        if (!codes) return;
+        const bars = [];
+        let x = 0;
+        for (let i = 0; i < codes.length; i++) {
+          const pat = C128[codes[i]];
+          for (let j = 0; j < pat.length; j++) {
+            const w = parseInt(pat[j], 10);
+            if (j % 2 === 0) bars.push([x, w]);
+            x += w;
+          }
+        }
+        const barW = Math.min(CW - 8.0, x * 1.25);
+        const sc = barW / x;
+        const x0 = M + (CW - barW) / 2;
+        const bh = 38.0;
+        y += 5.0;
+        ops.push({ k: "barcode", x0, ty: y, bh, sc, bars });
+        y += bh + 4.0;
+        centerLines(texto.toUpperCase(), "F2", 8.5, 11.0, 2.0);
+      };
+
+      if (data.modo === "mensualidad") {
+        const ident = data.placa && data.placa !== "SIN-PLACA" ? data.placa : (data.veh || "MENSUALIDAD");
+        const marcaColor = [data.marca, data.color].filter(Boolean).join(" / ");
+        drawHeader("RECIBO DE PAGO", ident);
+        kvRow("Contrato:", "#" + data.id);
+        if (data.fini) kvRow("Inicio de Contrato:", data.fini);
+        kvRow("Arrendatario:", data.arr);
+        kvRow("Documento:", data.doc);
+        kvRow("Tipo de Ingreso:", data.ting);
+        if (data.conv) kvRow("Convenio:", data.conv);
+        dashedLine();
+        kvRow("Vehículo:", data.veh);
+        if (marcaColor) kvRow("Marca/Color:", marcaColor);
+        kvRow("Plan:", data.mod);
+        dashedLine();
+        kvRow("Fecha de Pago:", data.fpago);
+        if (data.fprox) kvRow("Fecha Máxima Próximo Pago:", data.fprox, true);
+        if (data.ffin) kvRow("Válido hasta:", data.ffin);
+        drawTotalRow("VALOR PAGADO", cop(data.total));
+        if (data.canon > 0 && data.canon !== data.total) kvRow("Canon mensual:", cop(data.canon));
+        if (data.fp) kvRow("Forma de pago:", data.fp);
+        if (data.op) { dashedLine(); kvRow("Usuario:", data.op); }
+        if (data.obs) obsBlock("Obs:", data.obs);
+        dashedLine();
+        centerLines(AVISO_RECIBO, "F1", 7.6, 10.0);
+      } else {
+        const esRecibo = data.modo === "recibo";
+        drawHeader(esRecibo ? "RECIBO DE PAGO" : "TIQUETE DE INGRESO", data.placa);
+        kvRow("Ref:", "#" + data.id);
+        kvRow("Vehículo:", data.veh);
+        kvRow("Tipo:", data.ting);
+        kvRow("Modalidad:", data.mod);
+        dashedLine();
+        kvRow("Ingreso:", `${data.fing} ${data.hing}`.trim());
+        if (esRecibo) {
+          kvRow("Salida:", `${data.fsal} ${data.hsal}`.trim());
+          kvRow("Tiempo:", data.tiempo);
+          if (data.notif) obsBlock("Tarifa:", data.notif, data.notif.includes("🚩"));
+          dashedLine();
+          if (data.abono > 0) {
+            kvRow("Abono:", cop(data.abono));
+            if (data.fpab) kvRow("Abonado en:", data.fpab);
+            if (data.fpab.toLowerCase() === "mixto" && (data.ame > 0 || data.amp > 0)) {
+              kvRow("- Efectivo:", cop(data.ame));
+              kvRow("- Plataforma:", cop(data.amp));
+            }
+          }
+          drawTotalRow("TOTAL A PAGAR", cop(data.total));
+          if (data.abono > 0 && data.total > data.abono) {
+            kvRow("Saldo cancelado:", cop(data.total - data.abono));
+          }
+          if (data.fp) kvRow("Forma de pago:", data.fp);
+          if (data.fp.toLowerCase() === "mixto") {
+            kvRow("- Efectivo:", cop(data.me));
+            kvRow("- Plataforma:", cop(data.mp));
+          }
+          if (data.cambio > 0) kvRow("Cambio:", cop(data.cambio));
+        } else if (data.abono > 0) {
+          dashedLine();
+          kvRow("Abono recibido:", cop(data.abono));
+          if (data.fpab) kvRow("Abonado en:", data.fpab);
+          if (data.fpab.toLowerCase() === "mixto" && (data.ame > 0 || data.amp > 0)) {
+            kvRow("- Efectivo:", cop(data.ame));
+            kvRow("- Plataforma:", cop(data.amp));
+          }
+        }
+        if (data.op) { dashedLine(); kvRow("Usuario:", data.op); }
+        if (data.obs) obsBlock("Obs:", data.obs);
+        if (!esRecibo) drawBarcode(data.placa);
+        dashedLine();
+        centerLines(esRecibo ? AVISO_RECIBO : AVISO_INGRESO, "F1", 7.6, 10.2);
+      }
+
+      const H = y + 10.0;
+      const st = ["0 0 0 RG 0 0 0 rg"];
+      for (let i = 0; i < ops.length; i++) {
+        const op = ops[i];
+        if (op.k === "text") {
+          const py = H - op.baseY;
+          st.push(`BT /${op.font} ${op.fs.toFixed(2)} Tf ${op.x.toFixed(2)} ${py.toFixed(2)} Td (${pdfEsc(op.txt)}) Tj ET`);
+        } else if (op.k === "dash") {
+          const py = H - op.ty;
+          st.push(`q ${op.lw.toFixed(2)} w [2.5 2] 0 d ${op.x1.toFixed(2)} ${py.toFixed(2)} m ${op.x2.toFixed(2)} ${py.toFixed(2)} l S Q`);
+        } else if (op.k === "solid") {
+          const py = H - op.ty;
+          st.push(`q ${op.lw.toFixed(2)} w [] 0 d ${op.x1.toFixed(2)} ${py.toFixed(2)} m ${op.x2.toFixed(2)} ${py.toFixed(2)} l S Q`);
+        } else if (op.k === "rect") {
+          const py = H - (op.ty + op.rh);
+          st.push(`q ${op.lw.toFixed(2)} w [] 0 d ${op.x.toFixed(2)} ${py.toFixed(2)} ${op.rw.toFixed(2)} ${op.rh.toFixed(2)} re S Q`);
+        } else if (op.k === "flag") {
+          const py = H - op.baseY;
+          st.push(`q 0.8 w 0.25 0.25 0.25 RG ${op.fx.toFixed(2)} ${(py - 1).toFixed(2)} m ${op.fx.toFixed(2)} ${(py + 6.5).toFixed(2)} l S 0.85 0.12 0.16 rg ${(op.fx + 0.4).toFixed(2)} ${(py + 6.5).toFixed(2)} m ${(op.fx + 6.2).toFixed(2)} ${(py + 4.5).toFixed(2)} l ${(op.fx + 0.4).toFixed(2)} ${(py + 2.5).toFixed(2)} l f Q`);
+        } else if (op.k === "barcode") {
+          const py = H - (op.ty + op.bh);
+          let cmd = "q 0 0 0 rg";
+          for (let j = 0; j < op.bars.length; j++) {
+            const bx = op.x0 + op.bars[j][0] * op.sc;
+            const bw = op.bars[j][1] * op.sc;
+            cmd += ` ${bx.toFixed(2)} ${py.toFixed(2)} ${bw.toFixed(2)} ${op.bh.toFixed(2)} re`;
+          }
+          st.push(cmd + " f Q");
+        }
+      }
+
+      const streamStr = st.join("\n") + "\n";
+      const objs = [
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W.toFixed(2)} ${H.toFixed(2)}] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n`,
+        "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\nendobj\n",
+        "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>\nendobj\n",
+        `6 0 obj\n<< /Length ${streamStr.length} >>\nstream\n${streamStr}endstream\nendobj\n`
+      ];
+
+      let out = "%PDF-1.4\n";
+      const offsets = [0];
+      for (let i = 0; i < objs.length; i++) {
+        offsets.push(out.length);
+        out += objs[i];
+      }
+      const xrefPos = out.length;
+      out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+      for (let i = 1; i < offsets.length; i++) {
+        out += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
+      }
+      out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+
+      const bytes = new Uint8Array(out.length);
+      for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 0xFF;
+      return bytes;
+    }
+
+    function nombreArchivoPDF() {
+      const pref = data.modo === "ingreso" ? "Tiquete" : (data.modo === "mensualidad" ? "Mensualidad" : "Recibo");
+      const idBase = (data.placa && data.placa !== "SIN-PLACA") ? data.placa : (data.id || "DUP");
+      const limpio = ascii(idBase).replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "DUP";
+      return `${pref}_${limpio}.pdf`;
+    }
+
+    function descargarPDF() {
+      const bytes = generarPDFBytes();
+      const blob = new Blob([bytes], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = nombreArchivoPDF();
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+
+    function puedeCompartirArchivoPDF() {
+      if (!navigator.share || !navigator.canShare) return false;
+      try {
+        const f = new File([new Uint8Array([37, 80, 68, 70])], "t.pdf", { type: "application/pdf" });
+        return navigator.canShare({ files: [f] });
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function compartirPDF() {
+      const bytes = generarPDFBytes();
+      const nombre = nombreArchivoPDF();
+      const archivo = new File([bytes], nombre, { type: "application/pdf" });
+      const titulo = data.modo === "ingreso" ? "Tiquete de ingreso" : "Recibo de pago";
+      navigator.share({
+        title: `${titulo} - ${data.sede.sede}`,
+        text: `${titulo} (${data.placa}) - ${data.sede.sede}`,
+        files: [archivo]
+      }).catch(() => {});
+    }
+
     // ======= DATOS DEL TICKET =======
     const esCliente = get("cliente") === "1";
 
@@ -1037,6 +1432,9 @@
       document.getElementById("barraCliente").style.display = "flex";
     } else {
       actualizarUIAuto();
+      if (puedeCompartirArchivoPDF()) {
+        document.getElementById("btnCompartirPDF").style.display = "block";
+      }
 
       window.addEventListener("afterprint", () => {
         // Solo autocierra en PC de escritorio real y si el diálogo duró más de 300 ms
