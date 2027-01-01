@@ -206,7 +206,7 @@
     }
     .barcode-box { margin: 8px 0 4px; text-align: center; }
     .barcode-box svg { max-width: 100%; height: 54px; display: block; margin: 0 auto; }
-    .barcode-txt { font-size: 11px; font-weight: 700; letter-spacing: 2px; margin-top: 3px; }
+    .barcode-txt { font-size: 11px; font-weight: 700; letter-spacing: 2px; margin-top: 3px; word-break: break-word; }
     .obs { font-size: 11px; margin-top: 4px; word-break: break-word; }
     .pie { font-size: 10px; margin-top: 7px; text-align: center; line-height: 1.3; }
 
@@ -547,6 +547,16 @@
       const totalW = x + 10;
       const renderW = Math.min(264, Math.round(totalW * 1.6));
       return `<svg width="${renderW}" height="54" viewBox="0 0 ${totalW} 54" preserveAspectRatio="none" shape-rendering="crispEdges">${rects}</svg>`;
+    }
+
+    function datosCodigoBarras() {
+      const idLimpio = data.id && data.id !== "00000000" ? ascii(data.id).toUpperCase() : "";
+      const placaLimpia = ascii(data.placa).toUpperCase();
+      const tienePlaca = Boolean(data.placa && data.placa !== "SIN-PLACA");
+      if (idLimpio) {
+        return { codigo: idLimpio, etiqueta: tienePlaca ? data.placa : `#${idLimpio}` };
+      }
+      return placaLimpia ? { codigo: placaLimpia, etiqueta: data.placa } : null;
     }
 
     // ======= GENERADOR QR ISO/IEC 18004 EN SVG PURO (Offline, Nivel L, Versiones 1-40) =======
@@ -1030,8 +1040,8 @@
         solidLine(1.1, 2.5, 4.5);
       };
 
-      const drawBarcode = (texto) => {
-        const codes = buildCode128Codes(texto);
+      const drawBarcode = (codigo, etiqueta) => {
+        const codes = buildCode128Codes(codigo);
         if (!codes) return;
         const bars = [];
         let x = 0;
@@ -1050,7 +1060,7 @@
         y += 5.0;
         ops.push({ k: "barcode", x0, ty: y, bh, sc, bars });
         y += bh + 4.0;
-        centerLines(texto.toUpperCase(), "F2", 8.5, 11.0, 2.0);
+        centerLines((etiqueta || codigo).toUpperCase(), "F2", 8.5, 11.0, 2.0);
       };
 
       if (data.modo === "mensualidad") {
@@ -1121,7 +1131,10 @@
         }
         if (data.op) { dashedLine(); kvRow("Usuario:", data.op); }
         if (data.obs) obsBlock("Obs:", data.obs);
-        if (!esRecibo) drawBarcode(data.placa);
+        if (!esRecibo) {
+          const bc = datosCodigoBarras();
+          if (bc) drawBarcode(bc.codigo, bc.etiqueta);
+        }
         dashedLine();
         centerLines(esRecibo ? AVISO_RECIBO : AVISO_INGRESO, "F1", 7.6, 10.2);
       }
@@ -1473,12 +1486,13 @@
       if (data.obs) html += `<div class="obs"><strong>Obs:</strong> ${esc(data.obs)}</div>`;
 
       if (!esRecibo) {
-        const svg = barcodeSVG(data.placa);
+        const bc = datosCodigoBarras();
+        const svg = bc ? barcodeSVG(bc.codigo) : "";
         if (svg) {
           html += `
             <div class="barcode-box">
               ${svg}
-              <div class="barcode-txt">${esc(data.placa)}</div>
+              <div class="barcode-txt">${esc(bc.etiqueta)}</div>
             </div>
           `;
         }
