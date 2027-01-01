@@ -294,6 +294,8 @@
       total: num(get("total")),
       abono: num(get("abono")),
       fpab: get("fpab"),
+      ame: num(get("ame")),
+      amp: num(get("amp")),
       fp: get("fp"),
       me: num(get("me")),
       mp: num(get("mp")),
@@ -391,6 +393,10 @@
         if (data.abono > 0) {
           html += fila("Abono:", cop(data.abono));
           if (data.fpab) html += fila("Abonado en:", data.fpab);
+          if (data.fpab.toLowerCase() === "mixto" && (data.ame > 0 || data.amp > 0)) {
+            html += fila("  - Efectivo:", cop(data.ame));
+            html += fila("  - Plataforma:", cop(data.amp));
+          }
         }
         html += `<div class="fila total"><span>TOTAL A PAGAR</span><span>${cop(data.total)}</span></div>`;
         if (data.abono > 0 && data.total > data.abono) {
@@ -407,6 +413,10 @@
           html += `<div class="linea"></div>`;
           html += fila("Abono recibido:", cop(data.abono));
           if (data.fpab) html += fila("Abonado en:", data.fpab);
+          if (data.fpab.toLowerCase() === "mixto" && (data.ame > 0 || data.amp > 0)) {
+            html += fila("  - Efectivo:", cop(data.ame));
+            html += fila("  - Plataforma:", cop(data.amp));
+          }
         }
       }
 
