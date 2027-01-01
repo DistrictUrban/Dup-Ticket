@@ -30,9 +30,8 @@
     }
     .barra-cliente {
       display: none;
-      width: 100%;
-      max-width: 360px;
-      gap: 6px;
+      width: 80mm;
+      max-width: 100%;
       margin-bottom: 12px;
       font-family: system-ui, -apple-system, sans-serif;
     }
@@ -54,7 +53,6 @@
     .btn-auto.activo { background: #059669; color: #fff; }
     .btn-sec { background: #e5e7eb; color: #111827; }
     .btn-cerrar { background: #111827; color: #fff; }
-    .btn-impr-cli { flex: 0.45; background: #374151; color: #fff; }
     .info-so { font-size: 11px; color: #9ca3af; text-align: center; }
 
     /* Modal QR (solo pantalla, nunca se imprime) */
@@ -212,8 +210,7 @@
   </div>
 
   <div class="barra-cliente" id="barraCliente">
-    <button class="btn btn-print" onclick="descargarPDF()">Descargar PDF (80 mm)</button>
-    <button class="btn btn-impr-cli" onclick="imprimirNativo()">Imprimir</button>
+    <button class="btn btn-print" onclick="descargarPDF()">Descargar PDF</button>
   </div>
 
   <div class="ticket" id="ticket"></div>
