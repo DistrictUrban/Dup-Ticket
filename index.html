@@ -197,7 +197,7 @@
   <div class="barra" id="barraOperador">
     <div class="barra-fila">
       <button class="btn btn-print" onclick="imprimirNativo()">Imprimir (80 mm)</button>
-      <button class="btn btn-qr" onclick="abrirQR()">QR cliente</button>
+      <button class="btn btn-qr" onclick="abrirQR()">QR Cliente</button>
     </div>
     <div class="barra-fila">
       <button class="btn btn-pdf" onclick="descargarPDF()">Descargar PDF (80 mm)</button>
@@ -223,7 +223,7 @@
       <div class="modal-sub">Pídele al cliente que escanee este código con la cámara de su celular.</div>
       <div class="modal-estado" id="modalEstado"></div>
       <div class="barra-fila">
-        <button class="btn btn-sec" onclick="copiarEnlaceCliente()">Copiar enlace</button>
+        <button class="btn btn-sec" onclick="copiarEnlaceCliente()">Copiar Enlace</button>
         <button class="btn btn-qr" id="btnCompartir" style="display:none" onclick="compartirEnlaceCliente()">Compartir</button>
       </div>
       <button class="btn btn-cerrar" onclick="cerrarQR()">Cerrar</button>
@@ -887,8 +887,8 @@
         if (data.fprox) kvRow("Fecha Máxima Próximo Pago:", data.fprox, true);
         if (data.ffin) kvRow("Válido hasta:", data.ffin);
         drawTotalRow("VALOR PAGADO", cop(data.total));
-        if (data.canon > 0 && data.canon !== data.total) kvRow("Canon mensual:", cop(data.canon));
-        if (data.fp) kvRow("Forma de pago:", data.fp);
+        if (data.canon > 0 && data.canon !== data.total) kvRow("Canon Mensual:", cop(data.canon));
+        if (data.fp) kvRow("Forma de Pago:", data.fp);
         if (data.op) { dashedLine(); kvRow("Usuario:", data.op); }
         if (data.obs) obsBlock("Obs:", data.obs);
         dashedLine();
@@ -917,9 +917,9 @@
           }
           drawTotalRow("TOTAL A PAGAR", cop(data.total));
           if (data.abono > 0 && data.total > data.abono) {
-            kvRow("Saldo cancelado:", cop(data.total - data.abono));
+            kvRow("Saldo Cancelado:", cop(data.total - data.abono));
           }
-          if (data.fp) kvRow("Forma de pago:", data.fp);
+          if (data.fp) kvRow("Forma de Pago:", data.fp);
           if (data.fp.toLowerCase() === "mixto") {
             kvRow("- Efectivo:", cop(data.me));
             kvRow("- Plataforma:", cop(data.mp));
@@ -927,7 +927,7 @@
           if (data.cambio > 0) kvRow("Cambio:", cop(data.cambio));
         } else if (data.abono > 0) {
           dashedLine();
-          kvRow("Abono recibido:", cop(data.abono));
+          kvRow("Abono Recibido:", cop(data.abono));
           if (data.fpab) kvRow("Abonado en:", data.fpab);
           if (data.fpab.toLowerCase() === "mixto" && (data.ame > 0 || data.amp > 0)) {
             kvRow("- Efectivo:", cop(data.ame));
@@ -1210,9 +1210,9 @@
       html += `<div class="linea"></div>`;
       html += `<div class="fila total"><span>VALOR PAGADO</span><span>${cop(data.total)}</span></div>`;
       if (data.canon > 0 && data.canon !== data.total) {
-        html += fila("Canon mensual:", cop(data.canon));
+        html += fila("Canon Mensual:", cop(data.canon));
       }
-      if (data.fp) html += fila("Forma de pago:", data.fp);
+      if (data.fp) html += fila("Forma de Pago:", data.fp);
       if (data.op) html += `<div class="linea"></div>` + fila("Usuario:", data.op);
       if (data.obs) html += `<div class="obs"><strong>Obs:</strong> ${esc(data.obs)}</div>`;
       html += `<div class="linea"></div><div class="pie">${esc(AVISO_RECIBO)}</div>`;
@@ -1251,9 +1251,9 @@
         }
         html += `<div class="fila total"><span>TOTAL A PAGAR</span><span>${cop(data.total)}</span></div>`;
         if (data.abono > 0 && data.total > data.abono) {
-          html += fila("Saldo cancelado:", cop(data.total - data.abono));
+          html += fila("Saldo Cancelado:", cop(data.total - data.abono));
         }
-        if (data.fp) html += fila("Forma de pago:", data.fp);
+        if (data.fp) html += fila("Forma de Pago:", data.fp);
         if (data.fp.toLowerCase() === "mixto") {
           html += fila("  - Efectivo:", cop(data.me));
           html += fila("  - Plataforma:", cop(data.mp));
@@ -1262,7 +1262,7 @@
       } else {
         if (data.abono > 0) {
           html += `<div class="linea"></div>`;
-          html += fila("Abono recibido:", cop(data.abono));
+          html += fila("Abono Recibido:", cop(data.abono));
           if (data.fpab) html += fila("Abonado en:", data.fpab);
           if (data.fpab.toLowerCase() === "mixto" && (data.ame > 0 || data.amp > 0)) {
             html += fila("  - Efectivo:", cop(data.ame));
@@ -1398,7 +1398,7 @@
 
       if (esIOS) {
         filaAuto.style.display = "none";
-        info.textContent = "iOS: Modo manual activo. Usa 'QR cliente', 'Descargar PDF' o 'Imprimir (80 mm)'.";
+        info.textContent = "iOS: Modo manual activo. Usa 'QR Cliente', 'Descargar PDF' o 'Imprimir (80 mm)'.";
         return;
       }
 
